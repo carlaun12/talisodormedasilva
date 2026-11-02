@@ -18,13 +18,14 @@ The current product scope remains intentionally narrow:
 - required Android support-floor configuration: `minSdk = 35`;
 - first capability: a calendar-oriented view of financial items associated with dates;
 - the calendar experience must distinguish expected money entering from financial obligations leaving;
-- product financial data remains only on the current local device;
-- Android cloud backup is disabled for product financial data;
-- device-to-device application data transfer is disabled for product financial data;
+- the live product database remains on the current local device;
+- Android cloud backup is disabled for the live database;
+- automatic device-to-device application data transfer is disabled;
+- the user may explicitly export a database copy through Android's document picker (`PD-008`);
 - cloud synchronization, backend/server persistence, and account-based remote restore are disabled;
 - Etar is a non-normative calendar UX/navigation reference only.
 
-Android versions below API 35 and the disabled backup/transfer/remote-data paths are **OUT OF SCOPE** for the current product. These decisions may be reconsidered only through a future Product Owner decision.
+Android versions below API 35 and automatic backup, synchronization, and remote-data paths are **OUT OF SCOPE** for the current product. The manual export is the explicit user-directed exception approved by `PD-008`; importing or restoring an exported file is not included.
 
 The product is not yet specified as a complete financial manager. Everything not explicitly approved remains **OPEN** or, where stated, **OUT OF SCOPE**.
 
@@ -43,4 +44,4 @@ The product is not yet specified as a complete financial manager. Everything not
 
 Implementation scaffolding and engineering ADRs do not create product authority.
 
-Product decisions now constrain the technical implementation to Android API 35+ and current-device-only financial data without Android cloud backup or device transfer. Technology-family choices remain governed by engineering architecture and technical decision processes.
+Product decisions now constrain the technical implementation to Android API 35+, a local live database without automatic backup or app-managed device transfer, and a user-directed database export exception (`PD-008`). Technology-family choices remain governed by engineering architecture and technical decision processes.

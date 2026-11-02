@@ -32,6 +32,7 @@ class CalendarViewModelTest {
     private fun repository(items: List<FinancialItem> = emptyList()) = object : FinancialItemRepository {
         override suspend fun add(item: FinancialItem) { error("Unexpected write") }
         override fun observeMonth(month: YearMonth) = flowOf(items)
+        override fun observeUpcoming(fromDate: LocalDate) = flowOf(items.filter { it.date >= fromDate })
     }
 
     private fun withModel(repository: FinancialItemRepository, date: LocalDate, block: (CalendarViewModel) -> Unit) {
@@ -50,8 +51,12 @@ class CalendarViewModelTest {
             assertTrue(model.state.value.selectedItems.isEmpty())
             model.selectDate(date)
             assertEquals(listOf(item), model.state.value.selectedItems)
+            assertTrue(model.state.value.isDayItemsOpen)
+            model.closeDayItems()
+            assertFalse(model.state.value.isDayItemsOpen)
             model.selectDate(date.plusDays(1))
             assertEquals(date, model.state.value.selectedDate)
+            assertFalse(model.state.value.isDayItemsOpen)
         }
     }
 
@@ -70,6 +75,7 @@ class CalendarViewModelTest {
         val failing = object : FinancialItemRepository {
             override suspend fun add(item: FinancialItem) { error("Unexpected write") }
             override fun observeMonth(month: YearMonth): Flow<List<FinancialItem>> = flow { error("Read failed") }
+            override fun observeUpcoming(fromDate: LocalDate): Flow<List<FinancialItem>> = flow { error("Read failed") }
         }
         withModel(failing, LocalDate.of(2026, 10, 4)) { model ->
             testScheduler.runCurrent()
@@ -84,6 +90,7 @@ class CalendarViewModelTest {
         val source = object : FinancialItemRepository {
             override suspend fun add(item: FinancialItem) { written += item }
             override fun observeMonth(month: YearMonth) = flowOf(written.toList())
+            override fun observeUpcoming(fromDate: LocalDate) = flowOf(written.filter { it.date >= fromDate })
         }
         val target = LocalDate.of(2027, 1, 9)
         withModel(source, LocalDate.of(2026, 10, 4)) { model ->
@@ -97,6 +104,7 @@ class CalendarViewModelTest {
             assertEquals(written, model.state.value.selectedItems)
             assertFalse(model.state.value.isAdding)
             assertFalse(model.state.value.isSaving)
+            assertTrue(model.state.value.isDayItemsOpen)
         }
     }
 
@@ -122,6 +130,7 @@ class CalendarViewModelTest {
                 written += item
             }
             override fun observeMonth(month: YearMonth) = flowOf(written.filter { YearMonth.from(it.date) == month })
+            override fun observeUpcoming(fromDate: LocalDate) = flowOf(written.filter { it.date >= fromDate })
         }
         val initial = LocalDate.of(2026, 10, 4)
         withModel(source, initial) { model ->
@@ -164,6 +173,7 @@ class CalendarViewModelTest {
         val source = object : FinancialItemRepository {
             override suspend fun add(item: FinancialItem) { error("Unexpected write") }
             override fun observeMonth(month: YearMonth) = months.getOrPut(month) { MutableSharedFlow() }
+            override fun observeUpcoming(fromDate: LocalDate) = flowOf(emptyList())
         }
         withModel(source, LocalDate.of(2026, 10, 4)) { model ->
             testScheduler.runCurrent()

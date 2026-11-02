@@ -94,7 +94,7 @@ Persistence technology, database choice, schema, and exact data lifecycle remain
 
 Source: Product Owner decision supplied in task `P03-A02-002`.
 
-**Current clarification:** `PD-007` further narrows the current-device data boundary by explicitly disabling Android cloud backup, device-to-device application-data transfer, backend/server persistence, cloud synchronization, and account-based remote restore for product financial data.
+**Current clarification:** `PD-007` further narrows the current-device data boundary by explicitly disabling Android cloud backup, device-to-device application-data transfer, backend/server persistence, cloud synchronization, and account-based remote restore for product financial data. `PD-008` later approves user-directed database export as a specific exception.
 
 ### PD-006 — Android support floor
 
@@ -132,6 +132,16 @@ No remote copy, backup infrastructure, synchronization mechanism, account-backed
 This is a current product decision, not necessarily a permanent lifetime prohibition. A future Product Owner decision may change the locality/backup/transfer policy.
 
 Source: Product Owner decision supplied in task `P03-A02-003`.
+
+### PD-008 — User-initiated database export
+
+**DECIDED**
+
+The app shall provide a manual action to export a copy of its local financial database. The action must open Android's document-creation picker and let the user choose the destination and filename.
+
+This is an explicit exception to `PD-007`: the user-selected export may be stored outside the app's private storage, including in a cloud-backed document provider or removable storage. The app must not create such copies automatically or initiate any additional transfer beyond writing to the destination selected by the user. The live database remains local, and this decision does not approve cloud synchronization, automatic backup, app-managed device-to-device transfer, or an import/restore flow.
+
+Source: Product Owner request supplied on 2026-11-02.
 
 ## 4. Initial user problem and primary outcome
 
@@ -223,13 +233,25 @@ Source: `PD-006`; task `P03-A02-003`.
 
 **DECIDED**
 
-Product financial data shall remain only on the current local device. The current product shall not rely on or enable Android cloud backup, device-to-device application-data transfer, cloud synchronization, backend/server persistence, or account-based remote restore for that data.
+The live product database shall remain on the current local device. The current product shall not rely on or enable Android cloud backup, cloud synchronization, backend/server persistence, or account-based remote restore for that database. User-directed file export is governed separately by `FR-007`.
 
 This requirement does not select the local persistence implementation.
 
 Acceptance: see `AC-006`.
 
-Source: `PD-007`; task `P03-A02-003`.
+Source: `PD-007` as clarified by `PD-008`; task `P03-A02-003` and Product Owner request dated 2026-11-02.
+
+### FR-007 — User-directed database export
+
+**DECIDED**
+
+The user can request an export of the local financial database from the settings screen. Android's document-creation picker must ask where to save the copy. The app must export a consistent database snapshot only to the destination selected by the user and must not initiate any additional transfer.
+
+This is an explicit user-directed exception to the current-device-only boundary. It does not add import, restore, automatic backup, or synchronization behavior.
+
+Acceptance: see `AC-007`.
+
+Source: `PD-008`; Product Owner request dated 2026-11-02.
 
 ## 6. Product-level acceptance criteria
 
@@ -255,14 +277,19 @@ The current product declares Android 15 / API 35 as its minimum supported Androi
 
 ### AC-006
 
-Product financial data remains confined to the current local device: the product does not provide or depend on Android cloud backup, device-to-device application-data transfer, cloud synchronization, backend/server persistence, or account-based remote restore for that data.
+The live product database remains on the current local device and is excluded from automatic Android backup and transfer. The user-directed export in `AC-007` is the only approved way to create a user-selected external copy.
+
+### AC-007
+
+From Settings, the user can invoke Android's document-creation picker, choose a destination for a database copy, and receive success or failure feedback. The exported file is a consistent SQLite database snapshot. No app-managed import or restore flow is provided.
 
 These criteria are product-level boundaries. Except where the Product Owner explicitly selected `minSdk = 35` as the required Android support-floor configuration, they do not prescribe framework, language, database, storage engine, build system, or software architecture.
 
 Traceability:
 - `AC-001` through `AC-004`: task `P03-A02-002`, decisions `PD-002`, `PD-003`, and `PD-005`;
 - `AC-005`: task `P03-A02-003`, decision `PD-006`;
-- `AC-006`: task `P03-A02-003`, decision `PD-007`.
+- `AC-006`: task `P03-A02-003`, decision `PD-007`, clarified by `PD-008`;
+- `AC-007`: decision `PD-008`, Product Owner request dated 2026-11-02.
 
 ## 7. Data and integrations
 
@@ -274,16 +301,18 @@ Product financial data is current-device-only.
 
 For the current product:
 
-- local device storage is the only approved location for product financial data;
+- local device storage is the primary location for the live product database;
 - Android cloud backup is disabled;
-- device-to-device application data transfer is disabled;
+- automatic device-to-device application data transfer is disabled;
 - cloud synchronization is disabled;
 - backend/server persistence is disabled;
 - account-based remote restore is disabled.
 
+The user-directed database export in `PD-008` is the explicit exception: a user may save a copy through Android's document picker, including to a provider outside the app's private storage. The app does not select that provider or export automatically.
+
 This supersedes the prior OPEN status of backup/recovery expectations insofar as they concern remote backup, remote restore, or cross-device transfer for the current product.
 
-Traceability: `PD-005`, `PD-007`; tasks `P03-A02-002` and `P03-A02-003`.
+Traceability: `PD-005`, `PD-007`, `PD-008`; tasks `P03-A02-002`, `P03-A02-003`, and Product Owner request dated 2026-11-02.
 
 ### Data details
 
@@ -301,6 +330,8 @@ The following remain undecided:
 - financial calculations;
 - monthly summaries or derived aggregates;
 - import/export behavior other than the explicitly disabled remote backup/restore and device-transfer paths.
+
+The user-directed database export approved by `PD-008` is the sole current export exception. Import and restore remain out of scope.
 
 No implementation choice may be promoted to product authority for these items without a later decision.
 
@@ -341,7 +372,7 @@ Unless separately approved by a later Product Owner decision, the current implem
 - Android versions below API 35;
 - Desktop/JVM as a product delivery surface;
 - Android cloud backup for product financial data;
-- device-to-device application data transfer for product financial data;
+- app-managed device-to-device application data transfer for product financial data;
 - cloud synchronization;
 - backend/server persistence;
 - account-based remote restore;
@@ -365,7 +396,8 @@ These exclusions limit the current implementation phase only. They are not perma
 
 Traceability:
 - `PD-002`, `PD-003`, `PD-005`; task `P03-A02-002`;
-- `PD-006`, `PD-007`; task `P03-A02-003`.
+- `PD-006`, `PD-007`; task `P03-A02-003`;
+- `PD-008`; Product Owner request dated 2026-11-02.
 
 ## 10. Still-open product questions
 
@@ -383,10 +415,10 @@ Everything not explicitly decided above remains unresolved. Material open areas 
 - categories or other classification;
 - financial calculations and summaries;
 - reporting, dashboard, notification, automation, import, integration, and synchronization capabilities not currently approved;
-- whether future remote services, backup, restore, transfer, or synchronization should ever be introduced;
+- whether additional remote services, automatic backup, restore, app-managed transfer, or synchronization should ever be introduced;
 - future authentication/account model;
 - on-device retention and deletion expectations;
-- security/privacy requirements beyond the current-device-only/no-account boundary;
+- security/privacy requirements beyond the current-device live database and user-directed export boundary;
 - success metrics beyond satisfying the initial acceptance criteria;
 - release/distribution policy.
 
@@ -400,23 +432,25 @@ Current product authority is:
 - Android 15 / API 35: **DECIDED** as the minimum supported Android version;
 - `minSdk = 35`: required to reflect the selected support floor;
 - Desktop/JVM: not approved for the current product scope;
-- product financial data: current-device-only, with Android cloud backup and device transfer disabled;
+- live product database: current-device-only, with automatic Android backup and app-managed device transfer disabled;
+- user-directed database export through Android's document picker: **DECIDED** by `PD-008`;
 - cloud synchronization, backend/server persistence, and account-based remote restore: disabled for the current product.
 
 Technology-family decisions such as Kotlin, Jetpack Compose, Gradle/AGP, and Room are governed by engineering architecture and ADRs. Product decisions in `P03-A02-003` constrain those technical choices but do not otherwise redesign the architecture.
 
-Traceability: tasks `P03-A02-002` and `P03-A02-003`.
+Traceability: tasks `P03-A02-002` and `P03-A02-003`; `PD-008` from the Product Owner request dated 2026-11-02.
 
 ## 12. Implementation authorization boundary
 
-The repository has sufficient product authority to implement and evaluate the narrow Android calendar capability defined by `FR-001` through `FR-006`, subject to the current architecture authority.
+The repository has sufficient product authority to implement and evaluate the narrow Android calendar capability defined by `FR-001` through `FR-007`, subject to the current architecture authority.
 
 This does not authorize:
 
 - a complete product implementation beyond those requirements;
 - Android support below API 35;
 - Desktop/JVM product delivery;
-- remote backup, cross-device transfer, cloud synchronization, backend persistence, or account-based remote restore of product financial data;
+- automatic remote backup, cloud synchronization, backend persistence, or account-based remote restore of product financial data;
+- import or restore of exported database files;
 - additional financial-management features not explicitly approved.
 
 Any broader implementation remains blocked on later Product Owner and/or architecture decisions, as applicable.
