@@ -1,11 +1,18 @@
 package com.talisodormedasilva.presentation
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,18 +20,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -36,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.talisodormedasilva.R
 import com.talisodormedasilva.domain.FinancialDirection
+import kotlinx.coroutines.flow.collect
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -50,82 +67,140 @@ fun CalendarScreen(
     onNextMonth: () -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    onCloseDayItems: () -> Unit = {},
+    onOpenAddItem: () -> Unit = {},
     onCloseAddItem: () -> Unit = {},
     onSaveItem: (String, FinancialDirection, Long, LocalDate) -> Unit = { _, _, _, _ -> },
+    onOpenUpcomingDate: (LocalDate) -> Unit = onSelectDate,
 ) {
-    val monthTitle = state.month.format(DateTimeFormatter.ofPattern("MMMM", CalendarLocale)).capitalized()
-    Box(modifier.fillMaxSize().background(CalendarBackground)) {
-        Box(Modifier.offset(x = (-24).dp).size(92.dp).background(
-            Brush.radialGradient(listOf(Color(0xFFeed6f2), Color(0xFFcba7dc).copy(alpha = .6f))), CircleShape,
-        ))
-        Column(
-            modifier = Modifier.fillMaxSize().testTag("calendar")
-                .padding(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 22.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    monthTitle,
-                    modifier = Modifier.testTag("month-heading"),
-                    fontSize = 34.sp, lineHeight = 37.sp, letterSpacing = (-1.2).sp,
-                    fontWeight = FontWeight.Bold, color = Color(0xFF2A1D2E),
-                )
-                Text(
-                    stringResource(R.string.month_subtitle, state.month.year),
-                    modifier = Modifier.testTag("month-subtitle"),
-                    fontSize = 14.sp, color = CalendarMuted,
-                )
+    val today = LocalDate.now()
+    val compact = LocalConfiguration.current.screenHeightDp < 840
+    val weekCardHeight = if (compact) 80.dp else 96.dp
+    val listState = rememberLazyListState()
+    var hasScrolled by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { isScrolling ->
+            if (!isScrolling) {
+                hasScrolled = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
             }
-            Spacer(Modifier.height(20.dp))
-            val weeks = monthSlots(state.month).chunked(7)
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                // Compact cards accommodate months spanning six calendar rows.
-                val availablePerWeek = (maxHeight - 8.dp * (weeks.size - 1)) / weeks.size
-                val compact = availablePerWeek < 88.dp
-                Column(
-                    modifier = Modifier.fillMaxSize()
-                        .pointerInput(state.month, onPreviousMonth, onNextMonth) {
-                            val threshold = 64.dp.toPx()
-                            var totalDrag = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { totalDrag = 0f },
-                                onDragEnd = {
-                                    when {
-                                        totalDrag < -threshold -> onNextMonth()
-                                        totalDrag > threshold -> onPreviousMonth()
-                                    }
-                                },
-                                onDragCancel = { totalDrag = 0f },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    totalDrag += dragAmount
-                                },
-                            )
-                        }
-                        .testTag("month-grid")
-                        .semantics {
-                            contentDescription = state.month.format(
-                                DateTimeFormatter.ofPattern("MMMM uuuu", CalendarLocale),
-                            )
-                        },
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+        }
+    }
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("calendar"),
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            item {
+                AnimatedContent(
+                    targetState = state.month,
+                    modifier = Modifier.fillMaxWidth(),
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = tween(240),
+                            initialOffsetX = { width -> width * direction / 4 },
+                        ) + fadeIn(animationSpec = tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = tween(240),
+                                targetOffsetX = { width -> -width * direction / 4 },
+                            ) + fadeOut(animationSpec = tween(160)))
+                    },
+                    label = "calendar-month-transition",
                 ) {
-                    weeks.forEachIndexed { index, week ->
-                        WeekCard(
-                            weekNumber = index + 1,
-                            dates = week,
-                            state = state,
-                            onSelectDate = onSelectDate,
-                            compact = compact,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
+                    val displayedState = state.copy(month = it)
+                    val monthTitle = it.format(DateTimeFormatter.ofPattern("MMMM", CalendarLocale)).capitalized()
+                    val weeks = monthSlots(it).chunked(7)
+                    val reserveFullCalendarViewport = weeks.size >= 6 && !hasScrolled
+                    Column(
+                        if (reserveFullCalendarViewport) Modifier.fillParentMaxHeight() else Modifier.fillMaxWidth(),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    monthTitle,
+                                    modifier = Modifier.testTag("month-heading"),
+                                    fontSize = 34.sp, lineHeight = 37.sp, letterSpacing = (-1.2).sp,
+                                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    stringResource(R.string.month_subtitle, it.year),
+                                    modifier = Modifier.testTag("month-subtitle"),
+                                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .pointerInput(it, onPreviousMonth, onNextMonth) {
+                                    val threshold = 64.dp.toPx()
+                                    var totalDrag = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { totalDrag = 0f },
+                                        onDragEnd = {
+                                            when {
+                                                totalDrag < -threshold -> onNextMonth()
+                                                totalDrag > threshold -> onPreviousMonth()
+                                            }
+                                        },
+                                        onDragCancel = { totalDrag = 0f },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            totalDrag += dragAmount
+                                        },
+                                    )
+                                }
+                                .testTag("month-grid")
+                                .semantics {
+                                    contentDescription = it.format(
+                                        DateTimeFormatter.ofPattern("MMMM uuuu", CalendarLocale),
+                                    )
+                                },
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            weeks.forEachIndexed { index, week ->
+                                WeekCard(
+                                    weekNumber = index + 1,
+                                    dates = week,
+                                    state = displayedState,
+                                    today = today,
+                                    onSelectDate = onSelectDate,
+                                    compact = compact,
+                                    modifier = Modifier.fillMaxWidth().height(weekCardHeight),
+                                )
+                            }
+                        }
+                        if (displayedState.hasLoadError) {
+                            Spacer(Modifier.height(8.dp))
+                            MessageCard(stringResource(R.string.load_error))
+                        }
                     }
                 }
             }
-            if (state.hasLoadError) {
-                Spacer(Modifier.height(8.dp))
-                MessageCard(stringResource(R.string.load_error))
+            item {
+                UpcomingItemsSection(
+                    items = state.upcomingItems,
+                    isLoading = state.isUpcomingLoading,
+                    hasError = state.upcomingLoadError != null,
+                    onOpenDate = onOpenUpcomingDate,
+                )
             }
         }
+    }
+    if (state.isDayItemsOpen) {
+        DayItemsSheet(
+            state.selectedDate,
+            state.selectedItems,
+            state.isLoading,
+            state.hasLoadError,
+            onDismiss = onCloseDayItems,
+            onAddItem = onOpenAddItem,
+        )
     }
     if (state.isAdding) {
         AddItemSheet(state.selectedDate, state.isSaving, state.saveError, onCloseAddItem, onSaveItem)
@@ -138,21 +213,22 @@ private fun WeekCard(
     weekNumber: Int,
     dates: List<LocalDate?>,
     state: CalendarState,
+    today: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier.testTag("week-$weekNumber"),
-        color = Color(0xFFF9F2FA),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(23.dp),
-        border = BorderStroke(1.dp, Color(0xFFD9C9E1)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
         ) {
             Surface(
-                color = Color(0xFFEADCF0),
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Text(
@@ -162,13 +238,18 @@ private fun WeekCard(
                     fontSize = if (compact) 12.sp else 13.sp,
                     lineHeight = if (compact) 14.sp else 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF766282),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
             Row(Modifier.fillMaxWidth().height(if (compact) 15.dp else 18.dp)) {
                 listOf("S", "T", "Q", "Q", "S", "S", "D").forEach { label ->
                     Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        Text(label, color = Color(0xFF8A788E), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -185,31 +266,65 @@ private fun WeekCard(
                                 entries.size - inflows,
                             )
                             val chosen = date == state.selectedDate
+                            val isToday = date == today
+                            val dayDescription = if (isToday) {
+                                "$description ${stringResource(R.string.today)}"
+                            } else {
+                                description
+                            }
                             Surface(
                                 onClick = { onSelectDate(date) },
                                 modifier = Modifier.fillMaxSize().testTag("day-$date").semantics {
-                                    contentDescription = description
+                                    contentDescription = dayDescription
                                     selected = chosen
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color.Transparent,
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
+                                    val tileShape = RoundedCornerShape(12.dp)
                                     Box(
                                         modifier = Modifier
                                             .size(if (compact) 30.dp else 36.dp)
                                             .background(
-                                                if (chosen) CalendarPurple else Color.Transparent,
-                                                RoundedCornerShape(12.dp),
+                                                if (chosen) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                tileShape,
+                                            )
+                                            .then(
+                                                if (isToday) Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = if (chosen) MaterialTheme.colorScheme.onPrimary
+                                                    else MaterialTheme.colorScheme.primary,
+                                                    shape = tileShape,
+                                                ) else Modifier,
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(
-                                            text = date.dayOfMonth.toString(),
-                                            fontSize = 14.sp,
-                                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (chosen) Color.White else CalendarInk,
-                                        )
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = date.dayOfMonth.toString(),
+                                                fontSize = 14.sp,
+                                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (chosen) MaterialTheme.colorScheme.onPrimary
+                                                else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            if (entries.isNotEmpty()) {
+                                                Row(verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                    entries.take(3).forEach { item ->
+                                                        Box(Modifier.size(4.dp).background(financialItemColor(item), CircleShape))
+                                                    }
+                                                    if (entries.size > 3) {
+                                                        Text(
+                                                            "+${entries.size - 3}",
+                                                            color = if (chosen) MaterialTheme.colorScheme.onPrimary
+                                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            fontSize = 7.sp, lineHeight = 7.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -223,9 +338,9 @@ private fun WeekCard(
 
 @Composable
 private fun MessageCard(title: String) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFFF7F4FA), RoundedCornerShape(16.dp)).padding(18.dp),
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = CalendarInk)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

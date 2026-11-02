@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "en-rUS")
+@Config(sdk = [35], qualifiers = "en-rUS-w360dp-h800dp")
 @LooperMode(LooperMode.Mode.PAUSED)
 class CalendarScreenTest {
     @get:Rule val compose = createComposeRule()
@@ -55,7 +55,7 @@ class CalendarScreenTest {
                     onPreviousMonth = {},
                     onNextMonth = {},
                     onSelectDate = { selected ->
-                        visibleState.value = visibleState.value.copy(selectedDate = selected)
+                        visibleState.value = visibleState.value.copy(selectedDate = selected, isDayItemsOpen = true)
                     },
                 )
             }
@@ -66,8 +66,45 @@ class CalendarScreenTest {
         compose.onNodeWithTag("next-month").assertDoesNotExist()
         compose.onNodeWithTag("add-item").assertDoesNotExist()
         compose.onNodeWithTag("day-${date.plusDays(1)}").performClick()
-        compose.onNodeWithTag("day-${date.plusDays(1)}").assertIsSelected()
+        compose.onNodeWithTag("day-items-sheet").assertExists()
+        compose.onNodeWithTag("day-items-date").assertTextEquals("16 de fevereiro de 2024")
+        compose.onNodeWithText("Nenhum lançamento neste dia").assertExists()
         compose.onNodeWithTag("add-item").assertDoesNotExist()
+    }
+
+    @Test fun selectingDateOpensItsItemsAndDoesNotShowOtherDates() {
+        val selectedDate = date.plusDays(1)
+        val otherDate = date.plusDays(2)
+        val selectedItem = FinancialItem(1, selectedDate, "Conta de luz", FinancialDirection.OUTFLOW, 12550)
+        val otherItem = FinancialItem(2, otherDate, "Salário", FinancialDirection.INFLOW, 250000)
+        val visibleState = mutableStateOf(
+            CalendarState(
+                month = YearMonth.from(date),
+                selectedDate = date,
+                itemsByDate = mapOf(selectedDate to listOf(selectedItem), otherDate to listOf(otherItem)),
+                isLoading = false,
+            ),
+        )
+        compose.setContent {
+            CalendarTheme {
+                CalendarScreen(
+                    state = visibleState.value,
+                    onPreviousMonth = {},
+                    onNextMonth = {},
+                    onSelectDate = { selected ->
+                        visibleState.value = visibleState.value.copy(selectedDate = selected, isDayItemsOpen = true)
+                    },
+                )
+            }
+        }
+
+        compose.onNodeWithTag("day-$selectedDate").performClick()
+
+        compose.onNodeWithTag("day-items-sheet").assertExists()
+        compose.onNodeWithTag("day-item-1").assertExists()
+        compose.onNodeWithTag("day-item-label-1").assertTextEquals("Conta de luz")
+        compose.onNodeWithTag("day-item-amount-1").assertExists()
+        compose.onNodeWithTag("day-item-2").assertDoesNotExist()
     }
 
     @Test fun sixWeekMonthFitsWithoutScrolling() {

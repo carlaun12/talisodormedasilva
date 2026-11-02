@@ -1,12 +1,10 @@
 package com.talisodormedasilva.platform
 
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.ViewModelProvider
 import com.talisodormedasilva.presentation.CalendarViewModel
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,11 +19,13 @@ class MainActivityTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun realApplicationWiringLoadsEmptyRoomDatabaseIntoCalendar() {
-        compose.onNodeWithTag("month-title").assertExists()
+        compose.onNodeWithTag("month-heading").assertExists()
         compose.waitUntil(timeoutMillis = 10_000) {
             !ViewModelProvider(compose.activity)[CalendarViewModel::class.java].state.value.isLoading
         }
-        compose.onNodeWithTag("calendar").performScrollToNode(hasText("Nenhum lançamento neste dia"))
-        compose.onNodeWithText("Nenhum lançamento neste dia").assertExists()
+        val state = ViewModelProvider(compose.activity)[CalendarViewModel::class.java].state.value
+        compose.onNodeWithTag("calendar").assertExists()
+        compose.onNodeWithTag("month-grid").assertExists()
+        assertTrue(state.itemsByDate.isEmpty())
     }
 }

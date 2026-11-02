@@ -68,7 +68,11 @@ internal fun AddItemSheet(
     val saving by rememberUpdatedState(isSaving)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
         confirmValueChange = { !saving || it != SheetValue.Hidden })
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = CalendarBackground) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(stringResource(R.string.new_item), style = MaterialTheme.typography.headlineSmall)

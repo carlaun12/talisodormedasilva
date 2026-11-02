@@ -13,6 +13,10 @@ data class CalendarState(
     val isAdding: Boolean = false,
     val isSaving: Boolean = false,
     val saveError: Boolean = false,
+    val isDayItemsOpen: Boolean = false,
+    val upcomingItems: List<FinancialItem> = emptyList(),
+    val isUpcomingLoading: Boolean = true,
+    val upcomingLoadError: Throwable? = null,
 ) {
     val hasLoadError: Boolean get() = loadError != null
     val selectedItems: List<FinancialItem> get() = itemsByDate[selectedDate].orEmpty()

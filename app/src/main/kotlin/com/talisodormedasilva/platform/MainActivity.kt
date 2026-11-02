@@ -21,8 +21,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
         )
         val repository = (application as CalendarApplication).repository
         setContent {
@@ -36,8 +42,11 @@ class MainActivity : ComponentActivity() {
                         onPreviousMonth = model::previousMonth,
                         onNextMonth = model::nextMonth,
                         onSelectDate = model::selectDate,
+                        onCloseDayItems = model::closeDayItems,
+                        onOpenAddItem = model::openAddItem,
                         onCloseAddItem = model::closeAddItem,
                         onSaveItem = model::addItem,
+                        onOpenUpcomingDate = model::openUpcomingDate,
                         modifier = Modifier.padding(padding),
                     )
                 }

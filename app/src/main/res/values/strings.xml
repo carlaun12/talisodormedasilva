@@ -8,10 +8,16 @@
     <string name="date_summary">%1$s. Entradas: %2$d. Compromissos: %3$d.</string>
     <string name="empty_day">Nenhum lançamento neste dia</string>
     <string name="empty_day_description">Você não tem contas, recebimentos ou eventos financeiros agendados.</string>
+    <string name="day_items_title">Lançamentos do dia</string>
+    <string name="upcoming_items_title">Próximas anotações</string>
+    <string name="upcoming_items_empty">Nenhuma anotação futura cadastrada.</string>
+    <string name="upcoming_items_error">Não foi possível carregar as próximas anotações.</string>
     <string name="loading">Carregando itens financeiros locais…</string>
     <string name="load_error">Não foi possível carregar os itens financeiros locais.</string>
     <string name="amount_unavailable">Sem valor</string>
-    <string name="add_item">Adicionar item financeiro</string>
+    <string name="item_color_legend">Verde: a receber · vermelho: a pagar · tom mais forte: valor maior</string>
+    <string name="today">Hoje</string>
+    <string name="add_item">Adicionar lançamento</string>
     <string name="new_item">Novo item financeiro</string>
     <string name="description">Descrição</string>
     <string name="item_type">Tipo</string>
