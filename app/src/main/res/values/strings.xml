@@ -17,6 +17,14 @@
     <string name="amount_unavailable">Sem valor</string>
     <string name="item_color_legend">Verde: a receber · vermelho: a pagar · tom mais forte: valor maior</string>
     <string name="today">Hoje</string>
+    <string name="settings_title">Configurações</string>
+    <string name="back">Voltar</string>
+    <string name="export_database">Exportar banco de dados</string>
+    <string name="export_database_description">Escolha onde salvar uma cópia do banco local do aplicativo.</string>
+    <string name="export_in_progress">Preparando a cópia…</string>
+    <string name="export_success">Banco de dados exportado com sucesso.</string>
+    <string name="export_error">Não foi possível exportar o banco de dados.</string>
+    <string name="database_export_filename" translatable="false">financial-calendar.db</string>
     <string name="add_item">Adicionar lançamento</string>
     <string name="new_item">Novo item financeiro</string>
     <string name="description">Descrição</string>
