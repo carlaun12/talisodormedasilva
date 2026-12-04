@@ -1,0 +1,38 @@
+package com.clearly.data
+
+import com.clearly.domain.CreditCard
+import com.clearly.domain.Frequency
+import com.clearly.domain.Loan
+import com.clearly.domain.Payment
+import com.clearly.domain.Portfolio
+import com.clearly.domain.RecurringExpense
+import com.clearly.domain.SourceType
+import com.clearly.domain.onDay
+import java.time.LocalDate
+import java.time.YearMonth
+
+internal fun demoPortfolio(today: LocalDate): Portfolio {
+    val month = YearMonth.from(today)
+    fun due(day: Int) = month.onDay(day).let { if (it < today) month.plusMonths(1).onDay(day) else it }
+
+    return Portfolio(
+        loans = listOf(
+            Loan(1, "Home mortgage", "Mortgage", 6_257_576, 4_130_000, 3.8, 142_000, 1, 31, true, month.plusMonths(1).atDay(1)),
+            Loan(2, "Auto loan", "Auto", 1_460_000, 510_000, 5.2, 38_600, 10, 14, false, due(10)),
+            Loan(3, "Student loan", "Education", 1_640_000, 1_125_000, 4.8, 21_200, 23, 60, false, due(23)),
+        ),
+        cards = listOf(
+            CreditCard(1, "Visa Sapphire", "Visa", "4820", 182_000, 650_000, 4_500, due(12), 20.0),
+            CreditCard(2, "Mastercard Cash", "Mastercard", "9034", 394_000, 500_000, 9_800, due(18), 24.0),
+        ),
+        recurring = listOf(
+            RecurringExpense(1, "Streaming", "Entertainment", 2_499, Frequency.MONTHLY, today.plusDays(3), true),
+            RecurringExpense(2, "Internet", "Utilities", 6_500, Frequency.MONTHLY, today.plusDays(4), true),
+            RecurringExpense(3, "Gym", "Wellness", 3_900, Frequency.MONTHLY, today.plusDays(6), true),
+        ),
+        payments = listOf(Payment(
+            id = 1, sourceType = SourceType.LOAN, sourceId = 1, amount = 142_000,
+            date = month.atDay(1), dueDate = month.atDay(1), principalPaid = 124_000,
+        )),
+    )
+}

@@ -1,0 +1,111 @@
+package com.clearly.domain
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import javax.inject.Inject
+
+internal fun monthlyInterest(cents: Long, apr: Double): Long = BigDecimal.valueOf(cents)
+    .multiply(BigDecimal.valueOf(apr))
+    .divide(BigDecimal.valueOf(1200), 0, RoundingMode.HALF_UP)
+    .longValueExact()
+
+class GetTotalOwed @Inject constructor() {
+    operator fun invoke(portfolio: Portfolio): Long =
+        portfolio.loans.sumOf(Loan::remaining) + portfolio.cards.sumOf(CreditCard::balance)
+
+    fun changeSince(portfolio: Portfolio, since: LocalDate): Long {
+        val newLoans = portfolio.loans.filter { it.trackedSince != null && it.trackedSince >= since }
+        val newCards = portfolio.cards.filter { it.trackedSince != null && it.trackedSince >= since }
+        val newKeys = (newLoans.map(Loan::key) + newCards.map(CreditCard::key)).toSet()
+        val newDebt = newLoans.sumOf(Loan::remaining) + newCards.sumOf(CreditCard::balance)
+        val principalPaid = portfolio.payments.filter { it.date >= since && it.key !in newKeys }
+            .sumOf(Payment::principalPaid)
+        return newDebt - principalPaid
+    }
+}
+
+class GetUpcomingPayments @Inject constructor() {
+    operator fun invoke(
+        portfolio: Portfolio,
+        from: LocalDate,
+        through: LocalDate,
+        includeOverdue: Boolean = false,
+    ): List<UpcomingPayment> {
+        if (through < from) return emptyList()
+        return portfolio.sources.asSequence()
+            .filter { it.amountDue > 0 }
+            .flatMap { source ->
+                schedule(source).takeWhile { it.date <= through }.filter {
+                    it.date >= from || (includeOverdue && it.date == source.dueDate)
+                }
+            }
+            .sortedWith(compareBy(UpcomingPayment::date, { it.source.type }, { it.source.id }))
+            .toList()
+    }
+
+    private fun schedule(source: FinancialSource): Sequence<UpcomingPayment> = when (source) {
+        is Loan -> generateSequence(source) { loan ->
+            val remaining = loan.remaining - loan.principalPaid()
+            loan.copy(remaining = remaining, dueDate = YearMonth.from(loan.dueDate).plusMonths(1).onDay(loan.dueDay))
+                .takeIf { remaining > 0 }
+        }.map { UpcomingPayment(it.key, it.name, it.amountDue, it.dueDate) }
+        is CreditCard -> sequenceOf(UpcomingPayment(source.key, source.name, source.amountDue, source.dueDate))
+        is RecurringExpense -> generateSequence(source.dueDate) { source.frequency.next(it, source.anchorDay) }
+            .map { UpcomingPayment(source.key, source.name, source.amountDue, it) }
+    }
+}
+
+class GetDueThisMonth @Inject constructor(private val upcoming: GetUpcomingPayments) {
+    operator fun invoke(portfolio: Portfolio, month: YearMonth): Long =
+        upcoming(portfolio, month.atDay(1), month.atEndOfMonth()).sumOf(UpcomingPayment::amount) +
+            portfolio.payments.filter { YearMonth.from(it.dueDate) == month }.sumOf(Payment::amount)
+}
+
+class ComputeUtilization @Inject constructor() {
+    operator fun invoke(balance: Long, limit: Long): Double =
+        if (limit > 0) balance.coerceAtLeast(0).toDouble() / limit else 0.0
+}
+
+data class PayoffEstimate(val date: LocalDate, val months: Int)
+
+class ComputePayoffDate @Inject constructor() {
+    operator fun invoke(
+        balance: Long,
+        apr: Double,
+        monthlyPayment: Long,
+        extraMonthly: Long,
+        firstPayment: LocalDate,
+    ): PayoffEstimate? {
+        require(balance >= 0 && apr.isFinite() && apr >= 0 && monthlyPayment >= 0 && extraMonthly >= 0)
+        if (balance == 0L) return PayoffEstimate(firstPayment, 0)
+        val payment = Math.addExact(monthlyPayment, extraMonthly)
+        var remaining = balance
+        for (months in 1..1200) {
+            val principalPaid = payment - monthlyInterest(remaining, apr)
+            if (principalPaid <= 0) return null
+            if (principalPaid >= remaining) {
+                return PayoffEstimate(firstPayment.plusMonths((months - 1).toLong()), months)
+            }
+            remaining -= principalPaid
+        }
+        return null
+    }
+
+    fun portfolio(portfolio: Portfolio, today: LocalDate): PayoffEstimate? {
+        val debts = portfolio.loans.filter { it.remaining > 0 } + portfolio.cards.filter { it.balance > 0 }
+        val estimates = debts.map { debt ->
+            val first = maxOf(today, debt.dueDate)
+            when (debt) {
+                is Loan -> invoke(debt.remaining, debt.apr, debt.monthlyPayment, 0, first)
+                is CreditCard -> invoke(debt.balance, debt.apr, debt.minPayment, 0, first)
+                is RecurringExpense -> error("Recurring expenses are excluded from debt")
+            } ?: return null
+        }
+        val last = estimates.maxOfOrNull(PayoffEstimate::date) ?: today
+        val months = ChronoUnit.MONTHS.between(today, last).toInt()
+        return PayoffEstimate(last, if (estimates.isEmpty()) 0 else months + 1)
+    }
+}

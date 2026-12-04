@@ -1,0 +1,116 @@
+package com.clearly.domain
+
+import java.time.LocalDate
+import java.time.YearMonth
+
+enum class SourceType(val label: String, val singular: String) {
+    LOAN("Loans", "Loan"), CARD("Cards", "Credit card"), RECURRING("Recurring", "Recurring expense")
+}
+
+enum class Frequency(val label: String) {
+    WEEKLY("Weekly"), MONTHLY("Monthly"), QUARTERLY("Quarterly"), YEARLY("Yearly");
+
+    fun next(date: LocalDate, anchorDay: Int): LocalDate = when (this) {
+        WEEKLY -> date.plusWeeks(1)
+        MONTHLY -> YearMonth.from(date).plusMonths(1).onDay(anchorDay)
+        QUARTERLY -> YearMonth.from(date).plusMonths(3).onDay(anchorDay)
+        YEARLY -> YearMonth.from(date).plusYears(1).onDay(anchorDay)
+    }
+}
+
+fun YearMonth.onDay(day: Int): LocalDate = atDay(day.coerceIn(1, lengthOfMonth()))
+
+data class SourceKey(val type: SourceType, val id: Long)
+
+sealed interface FinancialSource {
+    val id: Long
+    val name: String
+    val muted: Boolean
+    val dueDate: LocalDate
+    val amountDue: Long
+    val key: SourceKey
+}
+
+// Monetary amounts are represented as integer US cents. APR is an annual percentage.
+data class Loan(
+    override val id: Long = 0,
+    override val name: String,
+    val type: String,
+    val principal: Long,
+    val remaining: Long,
+    val apr: Double,
+    val monthlyPayment: Long,
+    val dueDay: Int,
+    val termMonthsLeft: Int,
+    val autopay: Boolean,
+    override val dueDate: LocalDate,
+    override val muted: Boolean = false,
+    val trackedSince: LocalDate? = null,
+) : FinancialSource {
+    override val amountDue get() = minOf(monthlyPayment, remaining + monthlyInterest(remaining, apr))
+    override val key get() = SourceKey(SourceType.LOAN, id)
+
+    fun principalPaid(): Long = (amountDue - monthlyInterest(remaining, apr)).coerceIn(0, remaining)
+}
+
+data class CreditCard(
+    override val id: Long = 0,
+    override val name: String,
+    val network: String,
+    val last4: String,
+    val balance: Long,
+    val limit: Long,
+    val minPayment: Long,
+    override val dueDate: LocalDate,
+    val apr: Double,
+    val dueDay: Int = dueDate.dayOfMonth,
+    override val muted: Boolean = false,
+    val trackedSince: LocalDate? = null,
+) : FinancialSource {
+    override val amountDue get() = minOf(minPayment, balance)
+    override val key get() = SourceKey(SourceType.CARD, id)
+}
+
+data class RecurringExpense(
+    override val id: Long = 0,
+    override val name: String,
+    val category: String,
+    val amount: Long,
+    val frequency: Frequency,
+    val nextDueDate: LocalDate,
+    val active: Boolean,
+    val anchorDay: Int = nextDueDate.dayOfMonth,
+    override val muted: Boolean = false,
+) : FinancialSource {
+    override val dueDate get() = nextDueDate
+    override val amountDue get() = if (active) amount else 0L
+    override val key get() = SourceKey(SourceType.RECURRING, id)
+}
+
+data class Payment(
+    val id: Long = 0,
+    val sourceType: SourceType,
+    val sourceId: Long,
+    val amount: Long,
+    val date: LocalDate,
+    val dueDate: LocalDate,
+    val principalPaid: Long = 0,
+) {
+    val key get() = SourceKey(sourceType, sourceId)
+}
+
+data class Portfolio(
+    val loans: List<Loan> = emptyList(),
+    val cards: List<CreditCard> = emptyList(),
+    val recurring: List<RecurringExpense> = emptyList(),
+    val payments: List<Payment> = emptyList(),
+) {
+    val sources: List<FinancialSource> get() = loans + cards + recurring
+}
+
+data class UpcomingPayment(
+    val source: SourceKey,
+    val name: String,
+    val amount: Long,
+    val date: LocalDate,
+)

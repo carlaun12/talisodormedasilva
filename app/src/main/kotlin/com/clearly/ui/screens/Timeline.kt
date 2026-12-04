@@ -1,0 +1,59 @@
+package com.clearly.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.clearly.domain.FinancialSource
+import com.clearly.domain.SourceType
+import com.clearly.ui.PortfolioContent
+import com.clearly.ui.components.FilterChips
+import com.clearly.ui.components.TimelineItem
+import com.clearly.ui.components.WeekStrip
+import com.clearly.ui.components.shortLabel
+import java.time.LocalDate
+
+@Composable
+fun TimelineScreen(data: PortfolioContent.Ready, onOpen: (FinancialSource) -> Unit, onPay: (FinancialSource) -> Unit) {
+    var weekDay by rememberSaveable { mutableStateOf(data.today.toEpochDay()) }
+    var chosenDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lookup by rememberSaveable { mutableStateOf<SourceType?>(null) }
+    val week = LocalDate.ofEpochDay(weekDay)
+    val day = chosenDay?.let(LocalDate::ofEpochDay)
+    val sources = data.portfolio.sources.associateBy { it.key }
+    val payments = data.timeline.filter { item ->
+        (lookup == null || item.source.type == lookup) && (day == null || item.date == day)
+    }
+
+    ScreenColumn {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ weekDay -= 7; chosenDay = weekDay }) { Text("Previous week") }
+            TextButton({ weekDay += 7; chosenDay = weekDay }) { Text("Next week") }
+        }
+        WeekStrip(week, day ?: data.today, { chosenDay = if (it == day) null else it.toEpochDay() })
+        FilterChips(lookup, { lookup = it })
+        if (day != null) TextButton({ chosenDay = null }) { Text("Show all dates") }
+        Text(day?.shortLabel() ?: "Upcoming payments", style = MaterialTheme.typography.titleLarge)
+        if (payments.isEmpty()) {
+            ContentMessage("No payments scheduled", "Choose another day or filter to see upcoming payments.")
+        } else {
+            payments.groupBy { it.date }.forEach { (date, items) ->
+                TimelineItem(date, items,
+                    onOpen = { sources[it.source]?.let(onOpen) },
+                    onPay = { sources[it.source]?.let(onPay) },
+                    canPay = { sources[it.source]?.dueDate == it.date },
+                )
+            }
+        }
+    }
+}

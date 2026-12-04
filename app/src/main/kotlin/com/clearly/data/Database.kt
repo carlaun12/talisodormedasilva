@@ -1,0 +1,112 @@
+package com.clearly.data
+
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import androidx.room.Update
+import androidx.room.PrimaryKey
+import com.clearly.domain.CreditCard
+import com.clearly.domain.Frequency
+import com.clearly.domain.Loan
+import com.clearly.domain.Payment
+import com.clearly.domain.RecurringExpense
+import com.clearly.domain.SourceType
+import java.time.LocalDate
+
+@Entity(tableName = "loans")
+data class LoanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long, val name: String, val type: String,
+    val principal: Long, val remaining: Long, val apr: Double, val monthlyPayment: Long,
+    val dueDay: Int, val termMonthsLeft: Int, val autopay: Boolean,
+    val dueDate: LocalDate, val muted: Boolean, val trackedSince: LocalDate?,
+) {
+    constructor(loan: Loan) : this(
+        loan.id, loan.name, loan.type, loan.principal, loan.remaining, loan.apr,
+        loan.monthlyPayment, loan.dueDay, loan.termMonthsLeft, loan.autopay, loan.dueDate, loan.muted, loan.trackedSince,
+    )
+    fun toModel() = Loan(id, name, type, principal, remaining, apr, monthlyPayment, dueDay,
+        termMonthsLeft, autopay, dueDate, muted, trackedSince)
+}
+
+@Entity(tableName = "cards")
+data class CardEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long, val name: String, val network: String,
+    val last4: String, val balance: Long, val creditLimit: Long, val minPayment: Long,
+    val dueDate: LocalDate, val apr: Double, val dueDay: Int, val muted: Boolean, val trackedSince: LocalDate?,
+) {
+    constructor(card: CreditCard) : this(
+        card.id, card.name, card.network, card.last4, card.balance, card.limit,
+        card.minPayment, card.dueDate, card.apr, card.dueDay, card.muted, card.trackedSince,
+    )
+    fun toModel() = CreditCard(id, name, network, last4, balance, creditLimit, minPayment,
+        dueDate, apr, dueDay, muted, trackedSince)
+}
+
+@Entity(tableName = "recurring")
+data class RecurringEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long, val name: String, val category: String,
+    val amount: Long, val frequency: Frequency, val nextDueDate: LocalDate,
+    val active: Boolean, val anchorDay: Int, val muted: Boolean,
+) {
+    constructor(expense: RecurringExpense) : this(
+        expense.id, expense.name, expense.category, expense.amount, expense.frequency,
+        expense.nextDueDate, expense.active, expense.anchorDay, expense.muted,
+    )
+    fun toModel() = RecurringExpense(id, name, category, amount, frequency, nextDueDate, active, anchorDay, muted)
+}
+
+@Entity(tableName = "payments")
+data class PaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val sourceType: SourceType,
+    val sourceId: Long, val amount: Long, val date: LocalDate, val dueDate: LocalDate,
+    val principalPaid: Long,
+) {
+    fun toModel() = Payment(id, sourceType, sourceId, amount, date, dueDate, principalPaid)
+}
+
+@Entity(tableName = "setup")
+data class SetupEntity(@PrimaryKey val id: Int = 1)
+
+@Dao
+interface FinanceDao {
+    @Query("SELECT * FROM loans ORDER BY dueDate, id") suspend fun loans(): List<LoanEntity>
+    @Query("SELECT * FROM cards ORDER BY dueDate, id") suspend fun cards(): List<CardEntity>
+    @Query("SELECT * FROM recurring ORDER BY nextDueDate, id") suspend fun recurring(): List<RecurringEntity>
+    @Query("SELECT * FROM payments ORDER BY date DESC, id DESC") suspend fun payments(): List<PaymentEntity>
+
+    @Query("SELECT * FROM loans WHERE id = :id") suspend fun loan(id: Long): LoanEntity?
+    @Query("SELECT * FROM cards WHERE id = :id") suspend fun card(id: Long): CardEntity?
+    @Query("SELECT * FROM recurring WHERE id = :id") suspend fun expense(id: Long): RecurringEntity?
+
+    @Insert suspend fun insert(loan: LoanEntity)
+    @Insert suspend fun insert(card: CardEntity)
+    @Insert suspend fun insert(expense: RecurringEntity)
+    @Insert suspend fun insert(payment: PaymentEntity)
+    @Insert suspend fun insert(setup: SetupEntity)
+    @Update suspend fun update(loan: LoanEntity)
+    @Update suspend fun update(card: CardEntity)
+    @Update suspend fun update(expense: RecurringEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM setup WHERE id = 1)")
+    suspend fun isSeeded(): Boolean
+}
+
+class DateConverter {
+    @TypeConverter fun encode(date: LocalDate?): Long? = date?.toEpochDay()
+    @TypeConverter fun decode(day: Long?): LocalDate? = day?.let(LocalDate::ofEpochDay)
+}
+
+@Database(
+    entities = [LoanEntity::class, CardEntity::class, RecurringEntity::class, PaymentEntity::class, SetupEntity::class],
+    version = 1,
+    exportSchema = true,
+)
+@TypeConverters(DateConverter::class)
+abstract class ClearlyDatabase : RoomDatabase() {
+    abstract fun financeDao(): FinanceDao
+}
