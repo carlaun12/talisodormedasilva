@@ -1,7 +1,9 @@
 package com.clearly
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -58,6 +60,7 @@ import com.clearly.domain.SourceType
 import com.clearly.ui.ClearlyViewModel
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.components.BottomNavBar
+import com.clearly.ui.components.BrazilianLocale
 import com.clearly.ui.components.Destination
 import com.clearly.ui.components.Symbol
 import com.clearly.ui.components.durationLabel
@@ -77,6 +80,11 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        val configuration = Configuration(newBase.resources.configuration).apply { setLocale(BrazilianLocale) }
+        super.attachBaseContext(newBase.createConfigurationContext(configuration))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -132,12 +140,12 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                 if (selected == null) {
                     TopAppBar(
                         title = { Text(when (route) {
-                            TIMELINE -> "Timeline"
-                            PAYOFF -> "Payoff plan"
-                            else -> "Details"
+                            TIMELINE -> "Calendário de pagamentos"
+                            PAYOFF -> "Plano de quitação"
+                            else -> "Detalhes"
                         }) },
                         navigationIcon = {
-                            IconButton({ nav.navigateUp() }) { Symbol(R.drawable.symbol_arrow_back, "Back") }
+                            IconButton({ nav.navigateUp() }) { Symbol(R.drawable.symbol_arrow_back, "Voltar") }
                         },
                     )
                 }
@@ -161,8 +169,8 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                         ContentOrStatus(state.content, model::retry) { data ->
                             val debtFree = remember(data.portfolio, data.today) {
                                 model.payoff.portfolio(data.portfolio, data.today)?.let {
-                                    if (it.months == 0) "Debt-free" else durationLabel(it.months)
-                                } ?: "No estimate"
+                                    if (it.months == 0) "Sem dívidas" else durationLabel(it.months)
+                                } ?: "Sem estimativa"
                             }
                             OverviewScreen(
                                 data, utilization, debtFree, ::open, model::toggle,
@@ -193,9 +201,9 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                                 model.payoff.portfolio(data.portfolio, data.today)
                             }
                             val text = when {
-                                estimate == null -> "At least one balance has no payoff date at its current payment."
-                                estimate.months == 0 -> "Your current balances are paid off."
-                                else -> "${durationLabel(estimate.months)} at current payments"
+                                estimate == null -> "Pelo menos uma dívida não tem prazo de quitação com o pagamento atual."
+                                estimate.months == 0 -> "Suas dívidas atuais estão quitadas."
+                                else -> "${durationLabel(estimate.months)} com os pagamentos atuais"
                             }
                             PayoffPlanScreen(data, text, utilization, ::open)
                         }
@@ -210,7 +218,7 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                             val key = SourceKey(type, args.getLong("id"))
                             val source = data.portfolio.sources.find { it.key == key }
                             if (source == null) {
-                                ScreenColumn { ContentMessage("Item unavailable", "Return to the overview to choose another item.") }
+                                ScreenColumn { ContentMessage("Item indisponível", "Volte ao início para escolher outro item.") }
                             } else {
                                 DetailScreen(source, data, utilization, model.payoff, state.saving,
                                     { paymentKey = keyString(source) },
@@ -232,12 +240,12 @@ private fun ClearlyApp(model: ClearlyViewModel) {
         if (sourceToPay != null && sourceToPay.amountDue > 0) {
             AlertDialog(
                 onDismissRequest = { paymentKey = null },
-                title = { Text("Record payment?") },
-                text = { Text("Record ${money(sourceToPay.amountDue)} paid for ${sourceToPay.name}.") },
+                title = { Text("Registrar pagamento?") },
+                text = { Text("Registrar ${money(sourceToPay.amountDue)} como pago para ${sourceToPay.name}.") },
                 confirmButton = {
-                    TextButton({ model.pay(sourceToPay); paymentKey = null }, enabled = !state.saving) { Text("Record payment") }
+                    TextButton({ model.pay(sourceToPay); paymentKey = null }, enabled = !state.saving) { Text("Registrar pagamento") }
                 },
-                dismissButton = { TextButton({ paymentKey = null }) { Text("Cancel") } },
+                dismissButton = { TextButton({ paymentKey = null }) { Text("Cancelar") } },
             )
         }
         if (themeDialog) ThemeDialog(state.theme, model::changeTheme) { themeDialog = false }
@@ -252,7 +260,7 @@ private fun ContentOrStatus(content: PortfolioContent, retry: () -> Unit, show: 
     when (content) {
         PortfolioContent.Loading -> LoadingScreen()
         PortfolioContent.Error -> ScreenColumn {
-            ContentMessage("Couldn’t load your items", "Try opening the local database again.", "Retry", retry)
+            ContentMessage("Não foi possível carregar seus itens", "Tente abrir o banco de dados local novamente.", "Tentar novamente", retry)
         }
         is PortfolioContent.Ready -> show(content)
     }
@@ -260,7 +268,7 @@ private fun ContentOrStatus(content: PortfolioContent, retry: () -> Unit, show: 
 
 @Composable
 private fun ThemeDialog(selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode) -> Unit, onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text("Appearance") },
+    AlertDialog(onDismissRequest = onClose, title = { Text("Aparência") },
         text = {
             Column {
                 ClearlyThemeMode.entries.forEach { mode ->
@@ -273,7 +281,7 @@ private fun ThemeDialog(selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode)
                 }
             }
         },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
+        confirmButton = { TextButton(onClose) { Text("Concluir") } },
     )
 }
 
@@ -286,22 +294,22 @@ private fun ReminderDialog(onPermission: () -> Unit, onClose: () -> Unit) {
         onClose()
     }
     AlertDialog(
-        onDismissRequest = onClose, title = { Text("Payment reminders") },
-        text = { Text(if (allowed) "Reminders are on. Clearly can notify you 3 days and 1 day before each payment. Mute individual reminders in item details."
-            else "Enable notifications to get reminders 3 days and 1 day before each payment.") },
+        onDismissRequest = onClose, title = { Text("Lembretes de pagamento") },
+        text = { Text(if (allowed) "Os lembretes estão ativos. O Clearly pode avisar 3 dias e 1 dia antes de cada vencimento. Desative os lembretes de um item nos detalhes."
+            else "Ative as notificações para receber lembretes 3 dias e 1 dia antes de cada vencimento.") },
         confirmButton = {
             TextButton({
                 if (!allowed && Build.VERSION.SDK_INT >= 33) {
                     permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else onClose()
-            }) { Text(if (!allowed && Build.VERSION.SDK_INT >= 33) "Enable" else "Done") }
+            }) { Text(if (!allowed && Build.VERSION.SDK_INT >= 33) "Ativar" else "Concluir") }
         },
         dismissButton = {
             TextButton({
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                 onClose()
-            }) { Text("Android settings") }
+            }) { Text("Configurações do Android") }
         },
     )
 }

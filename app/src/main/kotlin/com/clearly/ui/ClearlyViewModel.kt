@@ -107,11 +107,11 @@ class ClearlyViewModel @Inject constructor(
     fun dismissMessage() = status.update { (saving, _) -> saving to null }
     fun refreshReminders() = reminders.refresh()
 
-    fun add(source: FinancialSource, onSuccess: () -> Unit) = update("Item added", onSuccess) {
+    fun add(source: FinancialSource, onSuccess: () -> Unit) = update("Item adicionado", onSuccess) {
         repository.add(source)
     }
 
-    fun pay(source: FinancialSource) = update("Payment recorded") {
+    fun pay(source: FinancialSource) = update("Pagamento registrado") {
         markPaid(source.key, source.dueDate, LocalDate.now())
     }
 
@@ -136,7 +136,7 @@ class ClearlyViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                status.value = false to "Couldn’t save the change. Try again."
+                status.value = false to "Não foi possível salvar a alteração. Tente novamente."
                 return@launch
             }
             onSuccess()
@@ -160,11 +160,11 @@ class ClearlyViewModel @Inject constructor(
                 total = getTotalOwed(portfolio),
                 due = getDueThisMonth(portfolio, month),
                 paid = paidThisMonth.sumOf(Payment::amount),
-                next = timeline.firstOrNull()?.date?.shortLabel() ?: "None",
+                next = timeline.firstOrNull()?.date?.shortLabel() ?: "Nenhum",
                 trend = when {
-                    change < 0 -> "↓ ${compactMoney(-change)} less than last month"
-                    change > 0 -> "↑ ${compactMoney(change)} more than last month"
-                    else -> "No change since last month"
+                    change < 0 -> "↓ ${compactMoney(-change)} a menos que no mês passado"
+                    change > 0 -> "↑ ${compactMoney(change)} a mais que no mês passado"
+                    else -> "Sem alteração desde o mês passado"
                 },
             ),
             timeline,

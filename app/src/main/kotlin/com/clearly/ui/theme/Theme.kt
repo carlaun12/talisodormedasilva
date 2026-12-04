@@ -16,7 +16,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.clearly.domain.SourceType
 
 enum class ClearlyThemeMode(val label: String) {
-    SYSTEM("System"), LIGHT("Light"), DARK("Dark"), EDITORIAL("Editorial")
+    SYSTEM("Do sistema"), LIGHT("Claro"), DARK("Escuro"), EDITORIAL("Editorial")
 }
 
 val LocalClearlyMode = staticCompositionLocalOf { ClearlyThemeMode.LIGHT }
@@ -93,6 +93,6 @@ fun categoryColor(type: SourceType): Color = when (LocalClearlyMode.current) {
     }
 }
 
-@Preview(name = "Light", showBackground = true, widthDp = 390)
-@Preview(name = "Dark", showBackground = true, widthDp = 390, uiMode = 0x20)
+@Preview(name = "Claro", showBackground = true, widthDp = 390)
+@Preview(name = "Escuro", showBackground = true, widthDp = 390, uiMode = 0x20)
 annotation class ClearlyPreviews

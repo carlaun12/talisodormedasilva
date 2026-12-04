@@ -28,8 +28,8 @@ private fun PreviewFrame(content: @Composable (Modifier) -> Unit) {
 @ClearlyPreviews
 @Composable
 private fun SummaryHeroCardPreview() = PreviewFrame { modifier ->
-    SummaryHeroCard(HeroNumbers(5_652_000, 194_099, 142_000, "Jun 4",
-        "↓ $1,240 less than last month"), modifier)
+    SummaryHeroCard(HeroNumbers(5_652_000, 194_099, 142_000, "4 jun",
+        "↓ R$ 1.240 a menos que no mês passado"), modifier)
 }
 
 @ClearlyPreviews
@@ -58,13 +58,13 @@ private fun TimelineItemPreview() = PreviewFrame {
 @ClearlyPreviews
 @Composable
 private fun StackedCardsWalletPreview() = PreviewFrame {
-    StackedCardsWallet(sample.cards + card.copy(id = 3, name = "Travel card"),
+    StackedCardsWallet(sample.cards + card.copy(id = 3, name = "Cartão de viagem"),
         { item -> item.balance.toDouble() / item.limit }, {}, it)
 }
 
 @ClearlyPreviews
 @Composable
-private fun DebtFreeCountdownCardPreview() = PreviewFrame { DebtFreeCountdownCard("6 yrs 4 mo", {}, it) }
+private fun DebtFreeCountdownCardPreview() = PreviewFrame { DebtFreeCountdownCard("6 anos e 4 meses", {}, it) }
 
 @ClearlyPreviews
 @Composable

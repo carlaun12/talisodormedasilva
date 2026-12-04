@@ -2,6 +2,8 @@
 
 Clearly is a local Android app for tracking loans, credit cards, and recurring expenses. The overview shows outstanding debt, the amount due this month, recorded payments, and the next due date. Open the calendar icon for the payment timeline or use the bottom navigation to browse each category.
 
+The interface uses Brazilian Portuguese and Brazilian reais (BRL). Forms accept values such as `1.234,56` and dates such as `15/01/2027`. Existing amounts keep their stored number of centavos.
+
 ## Run
 
 Use JDK 17 or newer and Android SDK Platform 36. Open the project in Android Studio, or run the Gradle wrapper.

@@ -73,7 +73,7 @@ fun LoadingScreen() {
         listOf(surface, MaterialTheme.colorScheme.surface, surface),
         start = Offset(offset - 250f, 0f), end = Offset(offset, 180f),
     )
-    ScreenColumn(Modifier.semantics { contentDescription = "Loading portfolio" }) {
+    ScreenColumn(Modifier.semantics { contentDescription = "Carregando seus itens" }) {
         listOf(200, 56, 104, 104).forEach { height ->
             Box(Modifier.fillMaxWidth().height(height.dp).clip(MaterialTheme.shapes.large).background(brush))
         }

@@ -26,42 +26,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.clearly.R
 import com.clearly.domain.SourceType
-import java.math.BigDecimal
-import java.text.NumberFormat
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-import java.util.Locale
-
-fun money(cents: Long): String =
-    NumberFormat.getCurrencyInstance(Locale.US).format(BigDecimal.valueOf(cents, 2))
-
-fun compactMoney(cents: Long): String = money(cents).removeSuffix(".00")
-
-fun percent(ratio: Double): String = NumberFormat.getPercentInstance(Locale.US).format(ratio)
-
-fun aprLabel(apr: Double): String = NumberFormat.getPercentInstance(Locale.US).apply {
-    maximumFractionDigits = 2
-}.format(apr / 100)
-
-fun LocalDate.shortLabel(): String = format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
-
-fun LocalDate.relativeTo(today: LocalDate): String = when (val days = ChronoUnit.DAYS.between(today, this)) {
-    0L -> "Today"
-    1L -> "Tomorrow"
-    -1L -> "1 day overdue"
-    in Long.MIN_VALUE..-2L -> "${-days} days overdue"
-    else -> "in $days days"
-}
-
-fun durationLabel(months: Int): String {
-    val years = months / 12
-    val remainder = months % 12
-    return listOfNotNull(
-        if (years > 0) "$years ${if (years == 1) "yr" else "yrs"}" else null,
-        if (remainder > 0 || years == 0) "$remainder mo" else null,
-    ).joinToString(" ")
-}
 
 @DrawableRes
 fun sourceIcon(type: SourceType): Int = when (type) {

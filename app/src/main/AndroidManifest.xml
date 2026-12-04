@@ -2,7 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:name=".ClearlyApplication" android:label="Clearly"
-        android:icon="@drawable/symbol_wallet" android:allowBackup="false"
+        android:icon="@drawable/symbol_wallet" android:allowBackup="false" android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.Clearly">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

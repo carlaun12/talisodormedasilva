@@ -37,15 +37,15 @@ fun TimelineScreen(data: PortfolioContent.Ready, onOpen: (FinancialSource) -> Un
     ScreenColumn {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ weekDay -= 7; chosenDay = weekDay }) { Text("Previous week") }
-            TextButton({ weekDay += 7; chosenDay = weekDay }) { Text("Next week") }
+            TextButton({ weekDay -= 7; chosenDay = weekDay }) { Text("Semana anterior") }
+            TextButton({ weekDay += 7; chosenDay = weekDay }) { Text("Próxima semana") }
         }
         WeekStrip(week, day ?: data.today, { chosenDay = if (it == day) null else it.toEpochDay() })
         FilterChips(lookup, { lookup = it })
-        if (day != null) TextButton({ chosenDay = null }) { Text("Show all dates") }
-        Text(day?.shortLabel() ?: "Upcoming payments", style = MaterialTheme.typography.titleLarge)
+        if (day != null) TextButton({ chosenDay = null }) { Text("Mostrar todas as datas") }
+        Text(day?.shortLabel() ?: "Próximos pagamentos", style = MaterialTheme.typography.titleLarge)
         if (payments.isEmpty()) {
-            ContentMessage("No payments scheduled", "Choose another day or filter to see upcoming payments.")
+            ContentMessage("Nenhum pagamento previsto", "Escolha outra data ou outro filtro para ver os próximos pagamentos.")
         } else {
             payments.groupBy { it.date }.forEach { (date, items) ->
                 TimelineItem(date, items,

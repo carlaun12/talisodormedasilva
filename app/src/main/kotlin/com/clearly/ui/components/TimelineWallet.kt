@@ -31,8 +31,6 @@ import com.clearly.domain.CreditCard
 import com.clearly.domain.UpcomingPayment
 import com.clearly.ui.theme.categoryColor
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @Composable
 fun TimelineItem(
@@ -46,7 +44,7 @@ fun TimelineItem(
     val haptics = LocalHapticFeedback.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            date.format(DateTimeFormatter.ofPattern("MMM d", Locale.US)).uppercase(Locale.US),
+            date.shortLabel().uppercase(BrazilianLocale),
             Modifier.widthIn(min = 48.dp, max = 72.dp).padding(top = 11.dp),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -67,7 +65,7 @@ fun TimelineItem(
                                 Button(onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onPay(payment)
-                                }, modifier = Modifier.align(Alignment.End)) { Text("Pay") }
+                                }, modifier = Modifier.align(Alignment.End)) { Text("Pagar") }
                             }
                         }
                     }
@@ -119,9 +117,9 @@ fun StackedCardsWallet(
         }
         if (cards.size > 1) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ next(-1) }) { Text("Previous") }
-                Text("${cardIndex + 1} of ${cards.size}", style = MaterialTheme.typography.labelMedium)
-                TextButton({ next(1) }) { Text("Next") }
+                TextButton({ next(-1) }) { Text("Anterior") }
+                Text("${cardIndex + 1} de ${cards.size}", style = MaterialTheme.typography.labelMedium)
+                TextButton({ next(1) }) { Text("Próximo") }
             }
         }
     }

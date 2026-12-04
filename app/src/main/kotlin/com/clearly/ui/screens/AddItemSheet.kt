@@ -39,21 +39,20 @@ import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
 import com.clearly.ui.components.SegmentedTabs
+import com.clearly.ui.components.parseBrlCents
+import com.clearly.ui.components.parseDateInput
 import com.clearly.ui.theme.ClearlySpacing
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
-import java.time.format.ResolverStyle
 
 private enum class Field(val title: String, val keyboard: KeyboardType) {
-    NAME("Name", KeyboardType.Text), TYPE("Loan type", KeyboardType.Text),
-    PRINCIPAL("Original principal ($)", KeyboardType.Decimal), REMAINING("Remaining ($)", KeyboardType.Decimal),
-    APR("APR (%)", KeyboardType.Decimal), MONTHLY("Monthly payment ($)", KeyboardType.Decimal),
-    TERM("Months left", KeyboardType.Number), NETWORK("Card network", KeyboardType.Text),
-    LAST4("Last four digits", KeyboardType.Number), BALANCE("Balance ($)", KeyboardType.Decimal),
-    LIMIT("Credit limit ($)", KeyboardType.Decimal), MINIMUM("Minimum payment ($)", KeyboardType.Decimal),
-    CATEGORY("Category", KeyboardType.Text), AMOUNT("Amount ($)", KeyboardType.Decimal),
-    DUE("Next due date (YYYY-MM-DD)", KeyboardType.Text),
+    NAME("Nome", KeyboardType.Text), TYPE("Tipo de empréstimo", KeyboardType.Text),
+    PRINCIPAL("Valor original (R$)", KeyboardType.Decimal), REMAINING("Saldo devedor (R$)", KeyboardType.Decimal),
+    APR("Juros anuais (%)", KeyboardType.Decimal), MONTHLY("Parcela mensal (R$)", KeyboardType.Decimal),
+    TERM("Meses restantes", KeyboardType.Number), NETWORK("Bandeira do cartão", KeyboardType.Text),
+    LAST4("Quatro últimos dígitos", KeyboardType.Number), BALANCE("Saldo (R$)", KeyboardType.Decimal),
+    LIMIT("Limite (R$)", KeyboardType.Decimal), MINIMUM("Pagamento mínimo (R$)", KeyboardType.Decimal),
+    CATEGORY("Categoria", KeyboardType.Text), AMOUNT("Valor (R$)", KeyboardType.Decimal),
+    DUE("Próximo vencimento (dd/mm/aaaa)", KeyboardType.Text),
 }
 
 private fun fields(type: SourceType) = when (type) {
@@ -80,7 +79,7 @@ fun AddItemSheet(
                 .padding(start = ClearlySpacing.screen, end = ClearlySpacing.screen, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Add an item", style = MaterialTheme.typography.titleLarge)
+            Text("Adicionar item", style = MaterialTheme.typography.titleLarge)
             SegmentedTabs(type, { if (!saving) type = it })
             key(type) { ItemForm(type, saving, error, onSave) }
         }
@@ -112,14 +111,14 @@ private fun ItemForm(type: SourceType, saving: Boolean, error: String?, onSave: 
     }
     when (type) {
         SourceType.LOAN -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Autopay is set up", Modifier.weight(1f))
+            Text("Débito automático cadastrado", Modifier.weight(1f))
             Switch(autopay, {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 autopay = it
-            }, enabled = !saving, modifier = Modifier.semantics { contentDescription = "Autopay is set up" })
+            }, enabled = !saving, modifier = Modifier.semantics { contentDescription = "Débito automático cadastrado" })
         }
         SourceType.RECURRING -> {
-            Text("Frequency", style = MaterialTheme.typography.labelLarge)
+            Text("Frequência", style = MaterialTheme.typography.labelLarge)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Frequency.entries.forEach { option ->
                     FilterChip(frequency == option, { frequency = option }, label = { Text(option.label) }, enabled = !saving)
@@ -136,7 +135,7 @@ private fun ItemForm(type: SourceType, saving: Boolean, error: String?, onSave: 
         },
         modifier = Modifier.fillMaxWidth(),
         enabled = !saving,
-    ) { Text(if (saving) "Saving…" else "Add ${type.singular.lowercase()}") }
+    ) { Text(if (saving) "Salvando…" else "Adicionar ${type.singular.lowercase()}") }
 }
 
 private data class ValidatedForm(val errors: Map<Field, String>, val source: FinancialSource?)
@@ -150,40 +149,34 @@ private fun validate(
     val errors = mutableMapOf<Field, String>()
     fun text(field: Field): String = values[field.name].orEmpty().trim()
     fun required(field: Field): String = text(field).also {
-        if (it.isBlank()) errors[field] = "Required"
+        if (it.isBlank()) errors[field] = "Campo obrigatório"
     }
     fun cents(field: Field, allowZero: Boolean = false): Long {
-        val raw = text(field)
-        val value = if (raw.matches(Regex("[0-9]{1,9}(\\.[0-9]{1,2})?"))) {
-            raw.toBigDecimal().movePointRight(2).longValueExact()
-        } else null
+        val value = parseBrlCents(text(field))
         if (value == null || (!allowZero && value == 0L)) {
-            errors[field] = if (allowZero) "Enter a nonnegative amount with up to two decimals."
-                else "Enter a positive amount with up to two decimals."
+            errors[field] = if (allowZero) "Informe um valor igual ou maior que zero, com até duas casas decimais."
+                else "Informe um valor positivo com até duas casas decimais."
         }
         return value ?: 0
     }
-    fun apr(): Double = text(Field.APR).toDoubleOrNull()?.takeIf { it in 0.0..100.0 } ?: run {
-        errors[Field.APR] = "Enter an APR between 0 and 100."
+    fun apr(): Double = text(Field.APR).replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..100.0 } ?: run {
+        errors[Field.APR] = "Informe uma taxa anual entre 0 e 100."
         0.0
     }
 
     val name = required(Field.NAME)
-    val date = try {
-        LocalDate.parse(text(Field.DUE), DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT))
-            .takeIf { it.year in 1900..2200 }
-    } catch (_: DateTimeParseException) { null }
-    if (date == null) errors[Field.DUE] = "Enter a valid date such as 2027-01-15."
+    val date = parseDateInput(text(Field.DUE))
+    if (date == null) errors[Field.DUE] = "Informe uma data válida, como 15/01/2027."
     val due = date ?: LocalDate.of(2000, 1, 1)
     val source = when (type) {
         SourceType.LOAN -> {
             val loanType = required(Field.TYPE)
             val principal = cents(Field.PRINCIPAL)
             val remaining = cents(Field.REMAINING, allowZero = true)
-            if (remaining > principal && Field.PRINCIPAL !in errors) errors[Field.REMAINING] = "Cannot exceed principal."
+            if (remaining > principal && Field.PRINCIPAL !in errors) errors[Field.REMAINING] = "O saldo não pode exceder o valor original."
             val payment = cents(Field.MONTHLY)
             val term = text(Field.TERM).toIntOrNull()?.takeIf { it in 0..1200 }
-            if (term == null || (term == 0 && remaining > 0)) errors[Field.TERM] = "Enter the remaining months (1–1200)."
+            if (term == null || (term == 0 && remaining > 0)) errors[Field.TERM] = "Informe quantos meses faltam (de 1 a 1.200)."
             Loan(name = name, type = loanType, principal = principal, remaining = remaining, apr = apr(),
                 monthlyPayment = payment, dueDay = due.dayOfMonth, termMonthsLeft = term ?: 0,
                 autopay = autopay, dueDate = due)
@@ -191,7 +184,7 @@ private fun validate(
         SourceType.CARD -> {
             val network = required(Field.NETWORK)
             val last4 = text(Field.LAST4)
-            if (!last4.matches(Regex("[0-9]{4}"))) errors[Field.LAST4] = "Enter exactly four digits."
+            if (!last4.matches(Regex("[0-9]{4}"))) errors[Field.LAST4] = "Informe exatamente quatro dígitos."
             CreditCard(name = name, network = network, last4 = last4, balance = cents(Field.BALANCE, allowZero = true),
                 limit = cents(Field.LIMIT), minPayment = cents(Field.MINIMUM), dueDate = due, apr = apr())
         }

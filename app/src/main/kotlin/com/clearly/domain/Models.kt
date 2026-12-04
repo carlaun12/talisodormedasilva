@@ -4,11 +4,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 enum class SourceType(val label: String, val singular: String) {
-    LOAN("Loans", "Loan"), CARD("Cards", "Credit card"), RECURRING("Recurring", "Recurring expense")
+    LOAN("Empréstimos", "Empréstimo"), CARD("Cartões", "Cartão de crédito"), RECURRING("Recorrentes", "Despesa recorrente")
 }
 
 enum class Frequency(val label: String) {
-    WEEKLY("Weekly"), MONTHLY("Monthly"), QUARTERLY("Quarterly"), YEARLY("Yearly");
+    WEEKLY("Semanal"), MONTHLY("Mensal"), QUARTERLY("Trimestral"), YEARLY("Anual");
 
     fun next(date: LocalDate, anchorDay: Int): LocalDate = when (this) {
         WEEKLY -> date.plusWeeks(1)
@@ -31,7 +31,7 @@ sealed interface FinancialSource {
     val key: SourceKey
 }
 
-// Monetary amounts are represented as integer US cents. APR is an annual percentage.
+// Monetary amounts are represented as integer Brazilian centavos. APR is an annual percentage.
 data class Loan(
     override val id: Long = 0,
     override val name: String,

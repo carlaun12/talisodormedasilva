@@ -120,7 +120,7 @@ class PaymentReminderWorker @AssistedInject constructor(
         val context = applicationContext
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Payment reminders", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL_ID, "Lembretes de pagamento", NotificationManager.IMPORTANCE_DEFAULT),
         )
         val intent = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java),
@@ -129,7 +129,7 @@ class PaymentReminderWorker @AssistedInject constructor(
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.symbol_notifications)
             .setContentTitle(source.name)
-            .setContentText(if (daysBefore == 1) "Payment due tomorrow" else "Payment due in $daysBefore days")
+            .setContentText(if (daysBefore == 1) "Pagamento vence amanhã" else "Pagamento vence em $daysBefore dias")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(intent)
             .setAutoCancel(true)

@@ -42,7 +42,6 @@ import com.clearly.domain.SourceType
 import com.clearly.ui.theme.ClearlyColors
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @Composable
 fun SegmentedTabs(selected: SourceType, onSelect: (SourceType) -> Unit, modifier: Modifier = Modifier) {
@@ -79,7 +78,7 @@ fun FilterChips(selected: SourceType?, onSelect: (SourceType?) -> Unit, modifier
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (listOf(null) + SourceType.entries).forEach { category ->
             FilterChip(selected == category, onClick = { onSelect(category) },
-                label = { Text(category?.label ?: "All") }, modifier = Modifier.heightIn(min = 48.dp))
+                label = { Text(category?.label ?: "Tudo") }, modifier = Modifier.heightIn(min = 48.dp))
         }
     }
 }
@@ -94,7 +93,7 @@ fun WeekStrip(start: LocalDate, selected: LocalDate, onSelect: (LocalDate) -> Un
                 (0L..6L).forEach { offset ->
                     val date = start.plusDays(offset)
                     val active = date == selected
-                    val longDate = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US))
+                    val longDate = date.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", BrazilianLocale))
                     Column(
                         Modifier.width(chipWidth).heightIn(min = 56.dp)
                             .clip(MaterialTheme.shapes.small)
@@ -105,7 +104,7 @@ fun WeekStrip(start: LocalDate, selected: LocalDate, onSelect: (LocalDate) -> Un
                         verticalArrangement = Arrangement.Center,
                     ) {
                         val foreground = if (active) ClearlyColors.Text else MaterialTheme.colorScheme.onSurface
-                        Text(date.format(DateTimeFormatter.ofPattern("EEE", Locale.US)),
+                        Text(date.format(DateTimeFormatter.ofPattern("EEE", BrazilianLocale)),
                             color = foreground, style = MaterialTheme.typography.labelSmall)
                         Text(date.dayOfMonth.toString(), color = foreground, style = MaterialTheme.typography.titleMedium)
                     }
@@ -116,10 +115,10 @@ fun WeekStrip(start: LocalDate, selected: LocalDate, onSelect: (LocalDate) -> Un
 }
 
 enum class Destination(val route: String, val label: String, val icon: Int, val category: SourceType? = null) {
-    HOME("home", "Home", R.drawable.symbol_home),
-    LOANS("loans", "Loans", R.drawable.symbol_account_balance, SourceType.LOAN),
-    CARDS("cards", "Cards", R.drawable.symbol_credit_card, SourceType.CARD),
-    RECURRING("recurring", "Recurring", R.drawable.symbol_autorenew, SourceType.RECURRING),
+    HOME("home", "Início", R.drawable.symbol_home),
+    LOANS("loans", "Empréstimos", R.drawable.symbol_account_balance, SourceType.LOAN),
+    CARDS("cards", "Cartões", R.drawable.symbol_credit_card, SourceType.CARD),
+    RECURRING("recurring", "Recorrentes", R.drawable.symbol_autorenew, SourceType.RECURRING),
 }
 
 @Composable
@@ -133,7 +132,7 @@ fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit, onAdd: 
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) { placeable.placeRelative(0, -6.dp.roundToPx()) }
                     }, shape = CircleShape, containerColor = colors.primary, contentColor = colors.onPrimary) {
-                        Symbol(R.drawable.symbol_add, "Add", colors.onPrimary)
+                        Symbol(R.drawable.symbol_add, "Adicionar", colors.onPrimary)
                     }
                 }
             }

@@ -76,7 +76,7 @@ fun SummaryHeroCard(numbers: HeroNumbers, modifier: Modifier = Modifier) {
     val fraction by animateFloatAsState(
         if (started) 1f else 0f, tween(750, easing = FastOutSlowInEasing), label = "Debt count-up",
     )
-    val amount = money((numbers.total.toDouble() * fraction).roundToLong()).split(".")
+    val amount = money((numbers.total.toDouble() * fraction).roundToLong())
     val accessibleAmount = money(numbers.total)
     Surface(modifier, shape = MaterialTheme.shapes.extraLarge, color = colors.primary, contentColor = colors.onPrimary) {
         Box {
@@ -84,12 +84,13 @@ fun SummaryHeroCard(numbers: HeroNumbers, modifier: Modifier = Modifier) {
                 drawCircle(colors.onPrimary.copy(alpha = 0.10f), 101.dp.toPx(), Offset(size.width - 13.dp.toPx(), 15.dp.toPx()))
             }
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Total owed", style = MaterialTheme.typography.labelLarge)
+                Text("Total em aberto", style = MaterialTheme.typography.labelLarge)
                 Text(
                     text = buildAnnotatedString {
-                        append(amount[0])
+                        append(amount.substringBeforeLast(','))
                         withStyle(SpanStyle(fontSize = 24.sp, color = colors.onPrimary.copy(alpha = 0.88f))) {
-                            append(".${amount[1]}")
+                            append(',')
+                            append(amount.substringAfterLast(','))
                         }
                     },
                     style = MaterialTheme.typography.displayLarge,
@@ -97,8 +98,8 @@ fun SummaryHeroCard(numbers: HeroNumbers, modifier: Modifier = Modifier) {
                 )
                 numbers.trend?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val stats = listOf("Due this month" to compactMoney(numbers.due),
-                        "Paid so far" to compactMoney(numbers.paid), "Next due" to numbers.next)
+                    val stats = listOf("Vence este mês" to compactMoney(numbers.due),
+                        "Pago este mês" to compactMoney(numbers.paid), "Próximo vencimento" to numbers.next)
                     if (maxWidth < 275.dp || LocalDensity.current.fontScale > 1.3f) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             stats.forEach { (label, value) -> HeroStat(label, value, Modifier.fillMaxWidth()) }
@@ -130,13 +131,13 @@ private fun HeroStat(label: String, value: String, modifier: Modifier) {
 fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val repaid = if (loan.principal > 0) (loan.principal - loan.remaining).toDouble() / loan.principal else 0.0
     val accent = categoryColor(SourceType.LOAN)
-    val icon = if (loan.type.equals("Mortgage", ignoreCase = true)) R.drawable.symbol_home else sourceIcon(SourceType.LOAN)
+    val icon = if (loan.type.equals("Imobiliário", ignoreCase = true) || loan.type.equals("Mortgage", ignoreCase = true)) R.drawable.symbol_home else sourceIcon(SourceType.LOAN)
     Surface(modifier.clip(MaterialTheme.shapes.medium).pressable(onClick), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Column(Modifier.padding(ClearlySpacing.card), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val detail = "${aprLabel(loan.apr)} APR · ${durationLabel(loan.termMonthsLeft)} left"
-                val due = if (loan.amountDue > 0) "Due ${loan.dueDate.shortLabel()}" else "Paid off"
+                val detail = "${aprLabel(loan.apr)} a.a. · faltam ${durationLabel(loan.termMonthsLeft)}"
+                val due = if (loan.amountDue > 0) "Vence em ${loan.dueDate.shortLabel()}" else "Quitado"
                 if (maxWidth < 250.dp || LocalDensity.current.fontScale > 1.35f) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconTile(icon, accent)
@@ -154,7 +155,7 @@ fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             AnimatedProgress(repaid, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth())
-            Text("${percent(repaid)} repaid · ${compactMoney(loan.remaining)} remaining",
+            Text("${percent(repaid)} pago · faltam ${compactMoney(loan.remaining)}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -177,9 +178,9 @@ fun CreditCardTile(
         else -> ClearlyColors.Danger
     }
     val rate = when {
-        utilization < 0.30 -> "Low"
-        utilization <= 0.60 -> "Medium"
-        else -> "High"
+        utilization < 0.30 -> "Baixo"
+        utilization <= 0.60 -> "Médio"
+        else -> "Alto"
     }
     Column(
         modifier.clip(MaterialTheme.shapes.large).background(gradient)
@@ -193,10 +194,10 @@ fun CreditCardTile(
         }
         Text(card.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
         Text(money(card.balance), color = Color.White, style = MaterialTheme.typography.titleLarge)
-        Text("•••• ${card.last4} · Min ${compactMoney(card.minPayment)}", color = Color.White,
+        Text("•••• ${card.last4} · Mín. ${compactMoney(card.minPayment)}", color = Color.White,
             style = MaterialTheme.typography.labelMedium)
         AnimatedProgress(utilization, utilizationColor, Modifier.fillMaxWidth())
-        Text("${percent(utilization)} of limit · $rate", color = Color.White, style = MaterialTheme.typography.labelMedium)
+        Text("${percent(utilization)} do limite · $rate", color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -209,7 +210,7 @@ fun RecurringRow(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val detail = if (expense.active) "${expense.frequency.label} · ${expense.dueDate.relativeTo(today)}" else "Paused"
+    val detail = if (expense.active) "${expense.frequency.label} · ${expense.dueDate.relativeTo(today)}" else "Pausada"
     Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).clip(MaterialTheme.shapes.medium).pressable(onClick).padding(8.dp),
@@ -225,7 +226,7 @@ fun RecurringRow(
             Switch(expense.active, {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onToggle(it)
-            }, modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = "Active, ${expense.name}" })
+            }, modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = "Despesa ativa: ${expense.name}" })
         }
     }
 }
@@ -234,10 +235,10 @@ fun RecurringRow(
 fun DebtFreeCountdownCard(remaining: String, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.extraLarge, color = ClearlyColors.Forest, contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("DEBT-FREE ESTIMATE", style = MaterialTheme.typography.labelMedium)
+            Text("PREVISÃO DE QUITAÇÃO", style = MaterialTheme.typography.labelMedium)
             Text(remaining, style = MaterialTheme.typography.displayLarge.copy(fontFamily = fraunces))
             Button(onOpen, colors = ButtonDefaults.buttonColors(containerColor = ClearlyColors.Mustard,
-                contentColor = ClearlyColors.Forest)) { Text("See payoff plan") }
+                contentColor = ClearlyColors.Forest)) { Text("Ver plano de quitação") }
         }
     }
 }

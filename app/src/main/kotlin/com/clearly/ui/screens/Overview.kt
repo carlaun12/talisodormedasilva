@@ -68,14 +68,14 @@ fun OverviewScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Clearly", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text("Hello there", style = MaterialTheme.typography.titleLarge)
+                Text("Olá", style = MaterialTheme.typography.titleLarge)
             }
-            IconButton(onTimeline) { Symbol(R.drawable.symbol_calendar_month, "Payment timeline") }
-            IconButton(onReminders) { Symbol(R.drawable.symbol_notifications, "Notification settings") }
+            IconButton(onTimeline) { Symbol(R.drawable.symbol_calendar_month, "Calendário de pagamentos") }
+            IconButton(onReminders) { Symbol(R.drawable.symbol_notifications, "Configurações de notificações") }
             IconButton(onTheme) {
                 Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    AsyncImage(R.drawable.symbol_person, "Appearance", Modifier.size(22.dp),
+                    AsyncImage(R.drawable.symbol_person, "Aparência", Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer))
                 }
             }
@@ -99,7 +99,7 @@ fun OverviewScreen(
         }
 
         if (selected != SourceType.CARD && data.portfolio.cards.isNotEmpty()) {
-            SectionTitle("Credit cards")
+            SectionTitle("Cartões de crédito")
             CardStrip(data.portfolio.cards, utilization, onOpen)
         }
         if (selected != SourceType.RECURRING && data.portfolio.recurring.isNotEmpty()) {
@@ -121,7 +121,7 @@ fun CategoryScreen(
     onAdd: () -> Unit,
 ) {
     ScreenColumn {
-        SectionTitle(if (type == SourceType.CARD) "Credit cards" else type.label)
+        SectionTitle(if (type == SourceType.CARD) "Cartões de crédito" else type.label)
         if (data.portfolio.sources.none { it.key.type == type }) {
             EmptyCategory(type, onAdd)
         } else when (type) {
@@ -137,7 +137,7 @@ fun CategoryScreen(
 
 @Composable
 private fun EmptyCategory(type: SourceType, onAdd: () -> Unit) {
-    ContentMessage("No ${type.label.lowercase()} yet", "Add an item to track its next payment.", "Add an item", onAdd)
+    ContentMessage("${type.label} · nenhum item", "Adicione um item para acompanhar o próximo vencimento.", "Adicionar item", onAdd)
 }
 
 @Composable
@@ -159,8 +159,8 @@ private fun RecurringSection(
     onToggle: (RecurringExpense, Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("Upcoming recurring")
-        Text("${money(data.recurringThisMonth)} this month", style = MaterialTheme.typography.labelLarge,
+        SectionTitle("Próximas despesas recorrentes")
+        Text("${money(data.recurringThisMonth)} neste mês", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         RecurringList(data.portfolio.recurring, data.today, onOpen, onToggle)
     }

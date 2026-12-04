@@ -37,11 +37,10 @@ import com.clearly.ui.components.RecurringRow
 import com.clearly.ui.components.aprLabel
 import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
+import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.percent
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToLong
 
 @Composable
@@ -63,12 +62,12 @@ fun DetailScreen(
                 Text(source.key.type.singular, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(money(source.amountDue), style = MaterialTheme.typography.displayLarge)
-                Text(if (source.amountDue > 0) "Due ${source.dueDate.fullLabel()}"
-                    else if (source is RecurringExpense) "Paused" else "Paid off")
+                Text(if (source.amountDue > 0) "Vence em ${source.dueDate.fullLabel()}"
+                    else if (source is RecurringExpense) "Pausada" else "Quitado")
                 val description = when (source) {
-                    is Loan -> "${money(source.remaining)} remaining · ${aprLabel(source.apr)} APR" +
-                        if (source.autopay) " · Autopay" else ""
-                    is CreditCard -> "${money(source.balance)} balance · ${aprLabel(source.apr)} APR"
+                    is Loan -> "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
+                        if (source.autopay) " · Débito automático" else ""
+                    is CreditCard -> "Saldo de ${money(source.balance)} · ${aprLabel(source.apr)} a.a."
                     is RecurringExpense -> "${source.category} · ${source.frequency.label}"
                 }
                 Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -78,14 +77,14 @@ fun DetailScreen(
             Button(onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onPay()
-            }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Mark as paid") }
+            }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Marcar como pago") }
         }
         Surface(shape = MaterialTheme.shapes.medium) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                DetailSwitch("Payment reminders", !source.muted, !saving) { onMute(!it) }
+                DetailSwitch("Lembretes de pagamento", !source.muted, !saving) { onMute(!it) }
                 if (source is RecurringExpense) {
                     HorizontalDivider()
-                    DetailSwitch("Recurring expense active", source.active, !saving, onToggle)
+                    DetailSwitch("Despesa recorrente ativa", source.active, !saving, onToggle)
                 }
             }
         }
@@ -94,7 +93,7 @@ fun DetailScreen(
                 maxOf(data.today, source.dueDate), payoff)
             is CreditCard -> {
                 val usage = utilization(source)
-                Text("Credit utilization: ${percent(usage)}")
+                Text("Uso do limite: ${percent(usage)}")
                 PayoffPanel(source.key.id, source.balance, source.apr, source.minPayment,
                     maxOf(data.today, source.dueDate), payoff)
             }
@@ -126,29 +125,29 @@ private fun PayoffPanel(
     firstPayment: LocalDate,
     payoff: ComputePayoffDate,
 ) {
-    var extraDollars by rememberSaveable(id) { mutableFloatStateOf(0f) }
-    val extraCents = extraDollars.roundToLong() * 100
+    var extraReais by rememberSaveable(id) { mutableFloatStateOf(0f) }
+    val extraCents = extraReais.roundToLong() * 100
     val estimate = payoff(balance, apr, monthlyPayment, extraCents, firstPayment)
     val regular = rememberBaseline(balance, apr, monthlyPayment, firstPayment, payoff)
     Surface(shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionTitle("Payoff estimate")
+            SectionTitle("Estimativa de quitação")
             if (balance == 0L) {
-                Text("This balance is paid off.")
+                Text("Este saldo está quitado.")
             } else {
-                Text("Extra per month: ${compactMoney(extraCents)}")
-                Slider(extraDollars, { extraDollars = it }, valueRange = 0f..1000f, steps = 39,
-                    modifier = Modifier.semantics { contentDescription = "Extra monthly payment in dollars" })
+                Text("Valor extra por mês: ${compactMoney(extraCents)}")
+                Slider(extraReais, { extraReais = it }, valueRange = 0f..1000f, steps = 39,
+                    modifier = Modifier.semantics { contentDescription = "Valor extra por mês em reais" })
                 if (estimate == null) {
-                    Text("No payoff within 100 years at this payment amount. Try a higher monthly payment.")
+                    Text("Com este valor, a quitação não ocorre em até 100 anos. Tente aumentar o pagamento mensal.")
                 } else {
                     Text("${estimate.date.fullLabel()} · ${durationLabel(estimate.months)}",
                         style = MaterialTheme.typography.titleMedium)
                     if (regular != null && regular > estimate.months) {
-                        Text("${durationLabel(regular - estimate.months)} sooner")
+                        Text("${durationLabel(regular - estimate.months)} a menos")
                     }
                 }
-                Text("Assumes a fixed APR, monthly payments and no new charges.",
+                Text("Considera juros anuais fixos, pagamentos mensais e nenhuma nova cobrança.",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -168,9 +167,9 @@ private fun rememberBaseline(
 
 @Composable
 private fun PaymentHistory(payments: List<Payment>) {
-    SectionTitle("Payment history")
+    SectionTitle("Histórico de pagamentos")
     if (payments.isEmpty()) {
-        ContentMessage("No payments recorded", "Recorded payments will appear here.")
+        ContentMessage("Nenhum pagamento registrado", "Os pagamentos registrados aparecem aqui.")
     } else {
         Surface(shape = MaterialTheme.shapes.medium) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -194,13 +193,11 @@ fun PayoffPlanScreen(
     onOpen: (FinancialSource) -> Unit,
 ) {
     ScreenColumn {
-        ContentMessage("Estimated debt-free timeline", overview)
-        Text("Open a loan or card to see how an extra monthly payment changes the estimate.")
+        ContentMessage("Previsão de quitação das dívidas", overview)
+        Text("Abra um empréstimo ou cartão para ver como um valor extra por mês muda a previsão.")
         data.portfolio.loans.forEach { loan -> LoanCard(loan, { onOpen(loan) }, Modifier.fillMaxWidth()) }
         data.portfolio.cards.forEach { card ->
             CreditCardTile(card, utilization(card), { onOpen(card) }, Modifier.fillMaxWidth())
         }
     }
 }
-
-private fun LocalDate.fullLabel(): String = format(DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.US))
