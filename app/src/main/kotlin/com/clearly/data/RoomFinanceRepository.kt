@@ -1,6 +1,7 @@
 package com.clearly.data
 
 import androidx.room.withTransaction
+import com.clearly.BuildConfig
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
@@ -32,6 +33,7 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
     }
 
     override suspend fun seedIfNeeded() = database.withTransaction {
+        if (!BuildConfig.DEBUG) return@withTransaction
         if (!dao.isSeeded()) {
             val portfolio = demoPortfolio(LocalDate.now())
             portfolio.sources.forEach { insert(it) }

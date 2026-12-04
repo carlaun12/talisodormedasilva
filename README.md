@@ -10,7 +10,7 @@ Use JDK 17 or newer and Android SDK Platform 36. Open the project in Android Stu
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 (API 26) or newer. The database is seeded on first launch, including one recorded mortgage payment to demonstrate the spending history and debt trend. Fields left open in the brief use sample values.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 (API 26) or newer. Debug builds seed sample items and one recorded mortgage payment on first launch. A fresh release installation starts with an empty portfolio.
 
 ## Design
 
