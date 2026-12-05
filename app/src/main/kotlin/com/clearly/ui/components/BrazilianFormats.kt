@@ -13,6 +13,8 @@ internal val BrazilianLocale: Locale = Locale.forLanguageTag("pt-BR")
 
 private val fullDate = DateTimeFormatter.ofPattern("dd/MM/uuuu", BrazilianLocale)
     .withResolverStyle(ResolverStyle.STRICT)
+private val numericDate = DateTimeFormatter.ofPattern("ddMMuuuu", BrazilianLocale)
+    .withResolverStyle(ResolverStyle.STRICT)
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", BrazilianLocale)
 private val brazilianAmount = Regex("""(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?""")
 private val decimalWithDot = Regex("""[0-9]{1,9}\.[0-9]{1,2}""")
@@ -34,7 +36,11 @@ internal fun parseBrlCents(input: String): Long? {
 
 internal fun parseDateInput(input: String): LocalDate? {
     val date = input.trim()
-    val formatter = if ('/' in date) fullDate else DateTimeFormatter.ISO_LOCAL_DATE
+    val formatter = when {
+        '/' in date -> fullDate
+        '-' in date -> DateTimeFormatter.ISO_LOCAL_DATE
+        else -> numericDate
+    }
     return try {
         LocalDate.parse(date, formatter).takeIf { it.year in 1900..2200 }
     } catch (_: DateTimeParseException) {

@@ -29,8 +29,11 @@ class BrazilianFormatsTest {
         val leapDay = LocalDate.of(2028, 2, 29)
         assertEquals("29/02/2028", leapDay.fullLabel())
         assertEquals(leapDay, parseDateInput("29/02/2028"))
+        assertEquals(leapDay, parseDateInput("29022028"))
         assertEquals(leapDay, parseDateInput("2028-02-29"))
         assertNull(parseDateInput("29/02/2027"))
         assertNull(parseDateInput("01/13/2028"))
+        assertNull(parseDateInput("27381928"))
+        assertNull(parseDateInput("2703"))
     }
 }

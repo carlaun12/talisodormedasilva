@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
@@ -38,7 +39,10 @@ import com.clearly.domain.Frequency
 import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
+import com.clearly.ui.components.DueDateDigitCount
+import com.clearly.ui.components.DueDateMask
 import com.clearly.ui.components.SegmentedTabs
+import com.clearly.ui.components.dueDateDigits
 import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.components.parseDateInput
 import com.clearly.ui.theme.ClearlySpacing
@@ -52,7 +56,7 @@ private enum class Field(val title: String, val keyboard: KeyboardType) {
     LAST4("Quatro últimos dígitos", KeyboardType.Number), BALANCE("Saldo (R$)", KeyboardType.Decimal),
     LIMIT("Limite (R$)", KeyboardType.Decimal), MINIMUM("Pagamento mínimo (R$)", KeyboardType.Decimal),
     CATEGORY("Categoria", KeyboardType.Text), AMOUNT("Valor (R$)", KeyboardType.Decimal),
-    DUE("Próximo vencimento (dd/mm/aaaa)", KeyboardType.Text),
+    DUE("Próximo vencimento (dd/mm/aaaa)", KeyboardType.Number),
 }
 
 private fun fields(type: SourceType) = when (type) {
@@ -97,15 +101,22 @@ private fun ItemForm(type: SourceType, saving: Boolean, error: String?, onSave: 
 
     fields(type).forEach { field ->
         val message = if (submitted) form.errors[field] else null
+        val isDueDate = field == Field.DUE
+        val value = values[field.name].orEmpty()
         OutlinedTextField(
-            value = values[field.name].orEmpty(),
-            onValueChange = { value -> values = HashMap(values).apply { put(field.name, value.take(80)) } },
+            value = if (isDueDate) dueDateDigits(value).take(DueDateDigitCount) else value,
+            onValueChange = { input ->
+                val updated = if (isDueDate) dueDateDigits(input).takeIf { it.length <= DueDateDigitCount }
+                    else input.take(80)
+                if (updated != null) values = HashMap(values).apply { put(field.name, updated) }
+            },
             enabled = !saving,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(field.title) },
             isError = message != null,
             supportingText = message?.let { { Text(it) } },
             keyboardOptions = KeyboardOptions(keyboardType = field.keyboard),
+            visualTransformation = if (isDueDate) DueDateMask else VisualTransformation.None,
             singleLine = true,
         )
     }
