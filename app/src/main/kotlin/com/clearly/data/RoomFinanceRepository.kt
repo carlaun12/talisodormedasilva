@@ -33,7 +33,7 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
     }
 
     override suspend fun seedIfNeeded() = database.withTransaction {
-        if (!BuildConfig.DEBUG) return@withTransaction
+        if (!BuildConfig.DEMO_DATA) return@withTransaction
         if (!dao.isSeeded()) {
             val portfolio = demoPortfolio(LocalDate.now())
             portfolio.sources.forEach { insert(it) }

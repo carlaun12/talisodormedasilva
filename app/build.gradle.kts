@@ -9,6 +9,10 @@ plugins {
     id("androidx.room")
 }
 
+val debugDemoData = providers.gradleProperty("clearlyDemoData")
+    .map { it.toBooleanStrict() }
+    .orElse(true)
+
 android {
     namespace = "com.clearly"
     compileSdk = 36
@@ -19,6 +23,12 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("boolean", "DEMO_DATA", "false")
+    }
+    buildTypes {
+        getByName("debug") {
+            buildConfigField("boolean", "DEMO_DATA", debugDemoData.get().toString())
+        }
     }
     buildFeatures {
         compose = true

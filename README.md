@@ -12,7 +12,13 @@ Use JDK 17 or newer and Android SDK Platform 36. Open the project in Android Stu
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 (API 26) or newer. Debug builds seed sample items and one recorded mortgage payment on first launch. A fresh release installation starts with an empty portfolio.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 (API 26) or newer. By default, debug builds seed sample items and one recorded mortgage payment on first launch. A fresh release installation starts with an empty portfolio.
+
+Use this command to build a debug APK that starts empty on a fresh installation.
+
+```sh
+./gradlew :app:assembleDebug -PclearlyDemoData=false
+```
 
 ## Design
 
