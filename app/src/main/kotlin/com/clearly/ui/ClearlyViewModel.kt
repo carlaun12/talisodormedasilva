@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.clearly.data.ReminderScheduler
+import com.clearly.domain.AmountStatus
 import com.clearly.domain.ComputePayoffDate
 import com.clearly.domain.ComputeUtilization
 import com.clearly.domain.FinanceRepository
@@ -50,6 +51,7 @@ sealed interface PortfolioContent {
         val hero: HeroNumbers,
         val timeline: List<UpcomingPayment>,
         val recurringThisMonth: Long,
+        val recurringForecastNote: String?,
     ) : PortfolioContent
 }
 
@@ -111,8 +113,20 @@ class ClearlyViewModel @Inject constructor(
         repository.add(source)
     }
 
-    fun pay(source: FinancialSource) = update("Pagamento registrado") {
-        markPaid(source.key, source.dueDate, LocalDate.now())
+    fun editRecurring(original: RecurringExpense, edited: RecurringExpense, onSuccess: () -> Unit) =
+        update("Recorrência atualizada", onSuccess) {
+            repository.updateRecurring(original, edited)
+        }
+
+    fun pay(source: FinancialSource, actualAmount: Long? = null, onSuccess: () -> Unit = {}) =
+        update("Pagamento registrado", onSuccess) {
+            markPaid(source.key, source.dueDate, LocalDate.now(), actualAmount)
+        }
+
+    fun confirmAmount(expense: RecurringExpense, amount: Long, onSuccess: () -> Unit) = update(
+        "Valor do vencimento atualizado", onSuccess,
+    ) {
+        repository.confirmRecurringAmount(expense.id, expense.dueDate, amount)
     }
 
     fun toggle(expense: RecurringExpense, active: Boolean) = update {
@@ -149,10 +163,16 @@ class ClearlyViewModel @Inject constructor(
         val month = YearMonth.from(today)
         val paidThisMonth = portfolio.payments.filter { YearMonth.from(it.date) == month }
         val timeline = getUpcomingPayments(portfolio, today, today.plusDays(90), includeOverdue = true)
-        val recurringTotal = getUpcomingPayments(portfolio, month.atDay(1), month.atEndOfMonth())
-            .filter { it.source.type == SourceType.RECURRING }.sumOf(UpcomingPayment::amount) +
+        val recurringDue = getUpcomingPayments(portfolio, month.atDay(1), month.atEndOfMonth())
+            .filter { it.source.type == SourceType.RECURRING }
+        val recurringTotal = recurringDue.sumOf(UpcomingPayment::amount) +
             portfolio.payments.filter { it.sourceType == SourceType.RECURRING &&
                 YearMonth.from(it.dueDate) == month }.sumOf(Payment::amount)
+        val forecastNote = when {
+            recurringDue.any { it.amountStatus == AmountStatus.PENDING } -> "Total parcial · há valores pendentes"
+            recurringDue.any { it.amountStatus == AmountStatus.ESTIMATED } -> "Inclui valores estimados"
+            else -> null
+        }
         val change = getTotalOwed.changeSince(portfolio, month.atDay(1))
         return PortfolioContent.Ready(
             portfolio, today,
@@ -161,6 +181,7 @@ class ClearlyViewModel @Inject constructor(
                 due = getDueThisMonth(portfolio, month),
                 paid = paidThisMonth.sumOf(Payment::amount),
                 next = timeline.firstOrNull()?.date?.shortLabel() ?: "Nenhum",
+                forecastNote = forecastNote,
                 trend = when {
                     change < 0 -> "↓ ${compactMoney(-change)} a menos que no mês passado"
                     change > 0 -> "↑ ${compactMoney(change)} a mais que no mês passado"
@@ -169,6 +190,7 @@ class ClearlyViewModel @Inject constructor(
             ),
             timeline,
             recurringTotal,
+            forecastNote,
         )
     }
 }

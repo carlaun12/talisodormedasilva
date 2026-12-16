@@ -22,6 +22,8 @@ abstract class RepositoryModule {
         @Provides
         @Singleton
         fun database(@ApplicationContext context: Context): ClearlyDatabase =
-            Room.databaseBuilder(context, ClearlyDatabase::class.java, "clearly.db").build()
+            Room.databaseBuilder(context, ClearlyDatabase::class.java, "clearly.db")
+                .addMigrations(recurringAmountMigration)
+                .build()
     }
 }

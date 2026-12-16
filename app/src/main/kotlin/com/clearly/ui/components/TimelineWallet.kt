@@ -58,7 +58,7 @@ fun TimelineItem(
                             Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressable { onOpen(payment) }
                                 .padding(8.dp)) {
                                 Text(payment.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${payment.source.type.singular} · ${money(payment.amount)}",
+                                Text("${payment.source.type.singular} · ${payment.amountLabel()}",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (canPay(payment)) {

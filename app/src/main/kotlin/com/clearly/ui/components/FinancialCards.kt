@@ -49,6 +49,10 @@ import com.clearly.R
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
+import com.clearly.domain.RecurringAmountMode
+import com.clearly.domain.Payment
+import com.clearly.domain.estimateAmount
+import com.clearly.domain.projectPayment
 import com.clearly.domain.SourceType
 import com.clearly.ui.theme.ClearlyColors
 import com.clearly.ui.theme.ClearlySpacing
@@ -65,6 +69,7 @@ data class HeroNumbers(
     val paid: Long,
     val next: String,
     val trend: String?,
+    val forecastNote: String? = null,
 )
 
 @Composable
@@ -110,6 +115,7 @@ fun SummaryHeroCard(numbers: HeroNumbers, modifier: Modifier = Modifier) {
                         }
                     }
                 }
+                numbers.forecastNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
         }
     }
@@ -208,6 +214,7 @@ fun RecurringRow(
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    payments: List<Payment> = emptyList(),
 ) {
     val haptics = LocalHapticFeedback.current
     val detail = if (expense.active) "${expense.frequency.label} · ${expense.dueDate.relativeTo(today)}" else "Pausada"
@@ -219,7 +226,10 @@ fun RecurringRow(
             IconTile(sourceIcon(SourceType.RECURRING), categoryColor(SourceType.RECURRING), circle = true)
             Column(Modifier.weight(1f)) {
                 CardText(expense.name, detail)
-                Text(money(expense.amount), style = MaterialTheme.typography.labelLarge)
+                if (expense.active || expense.amountMode == RecurringAmountMode.FIXED) {
+                    Text(expense.projectPayment(expense.dueDate, expense.estimateAmount(payments)).amountLabel(),
+                        style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
         if (LocalClearlyMode.current == ClearlyThemeMode.EDITORIAL) {

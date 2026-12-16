@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -34,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -54,9 +58,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
+import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
+import com.clearly.domain.canRecordPayment
 import com.clearly.ui.ClearlyViewModel
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.components.BottomNavBar
@@ -64,7 +70,9 @@ import com.clearly.ui.components.BrazilianLocale
 import com.clearly.ui.components.Destination
 import com.clearly.ui.components.Symbol
 import com.clearly.ui.components.durationLabel
+import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
+import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.screens.AddItemSheet
 import com.clearly.ui.screens.CategoryScreen
 import com.clearly.ui.screens.ContentMessage
@@ -109,17 +117,22 @@ private fun ClearlyApp(model: ClearlyViewModel) {
     var themeDialog by rememberSaveable { mutableStateOf(false) }
     var remindersDialog by rememberSaveable { mutableStateOf(false) }
     var paymentKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var amountKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var editRecurringKey by rememberSaveable { mutableStateOf<String?>(null) }
     val ready = state.content as? PortfolioContent.Ready
     val sourceToPay = ready?.portfolio?.sources?.find { keyString(it) == paymentKey }
+    val expenseToConfirm = ready?.portfolio?.recurring?.find { keyString(it) == amountKey && it.active }
+    val recurringToEdit = ready?.portfolio?.recurring?.find { keyString(it) == editRecurringKey }
+    val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
 
     LifecycleResumeEffect(Unit) {
         model.resume()
         model.refreshReminders()
         onPauseOrDispose { }
     }
-    LaunchedEffect(state.actionMessage, addType) {
+    LaunchedEffect(state.actionMessage, formType) {
         val message = state.actionMessage ?: return@LaunchedEffect
-        if (addType == null) {
+        if (formType == null) {
             snackbar.showSnackbar(message)
             model.dismissMessage()
         }
@@ -224,6 +237,11 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                                     { paymentKey = keyString(source) },
                                     { model.mute(source, it) },
                                     { if (source is RecurringExpense) model.toggle(source, it) },
+                                    { amountKey = keyString(source) },
+                                    onEditRecurring = {
+                                        model.dismissMessage()
+                                        editRecurringKey = keyString(source)
+                                    },
                                 )
                             }
                         }
@@ -232,25 +250,100 @@ private fun ClearlyApp(model: ClearlyViewModel) {
             }
         }
 
-        addType?.let { type ->
+        formType?.let { type ->
+            val lastPaidDueDate = recurringToEdit?.let { expense ->
+                ready?.portfolio?.payments?.asSequence()?.filter { it.key == expense.key }?.maxOfOrNull { it.dueDate }
+            }
             AddItemSheet(type, state.saving, state.actionMessage,
-                onDismiss = { addType = null; model.dismissMessage() },
-                onSave = { source -> model.add(source) { addType = null } })
-        }
-        if (sourceToPay != null && sourceToPay.amountDue > 0) {
-            AlertDialog(
-                onDismissRequest = { paymentKey = null },
-                title = { Text("Registrar pagamento?") },
-                text = { Text("Registrar ${money(sourceToPay.amountDue)} como pago para ${sourceToPay.name}.") },
-                confirmButton = {
-                    TextButton({ model.pay(sourceToPay); paymentKey = null }, enabled = !state.saving) { Text("Registrar pagamento") }
+                onDismiss = {
+                    addType = null
+                    editRecurringKey = null
+                    model.dismissMessage()
                 },
-                dismissButton = { TextButton({ paymentKey = null }) { Text("Cancelar") } },
+                onSave = { source ->
+                    if (recurringToEdit != null && source is RecurringExpense) {
+                        model.editRecurring(recurringToEdit, source) { editRecurringKey = null }
+                    } else {
+                        model.add(source) { addType = null }
+                    }
+                },
+                recurringToEdit = recurringToEdit,
+                lastPaidDueDate = lastPaidDueDate,
             )
+        }
+        if (sourceToPay != null && sourceToPay.canRecordPayment) {
+            if (sourceToPay is RecurringExpense && sourceToPay.amountMode != RecurringAmountMode.FIXED) {
+                key(paymentKey) {
+                    RecurringAmountDialog(sourceToPay, isPayment = true, saving = state.saving,
+                        onDismiss = { paymentKey = null },
+                        onSave = { amount -> model.pay(sourceToPay, amount) { paymentKey = null } })
+                }
+            } else {
+                AlertDialog(
+                    onDismissRequest = { paymentKey = null },
+                    title = { Text("Registrar pagamento?") },
+                    text = { Text("Registrar ${money(sourceToPay.amountDue)} como pago para ${sourceToPay.name}.") },
+                    confirmButton = {
+                        TextButton({ model.pay(sourceToPay); paymentKey = null }, enabled = !state.saving) {
+                            Text("Registrar pagamento")
+                        }
+                    },
+                    dismissButton = { TextButton({ paymentKey = null }) { Text("Cancelar") } },
+                )
+            }
+        }
+        if (expenseToConfirm != null) {
+            key(amountKey) {
+                RecurringAmountDialog(expenseToConfirm, isPayment = false, saving = state.saving,
+                    onDismiss = { amountKey = null },
+                    onSave = { amount -> model.confirmAmount(expenseToConfirm, amount) { amountKey = null } })
+            }
         }
         if (themeDialog) ThemeDialog(state.theme, model::changeTheme) { themeDialog = false }
         if (remindersDialog) ReminderDialog(model::refreshReminders) { remindersDialog = false }
     }
+}
+
+@Composable
+private fun RecurringAmountDialog(
+    expense: RecurringExpense,
+    isPayment: Boolean,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Long) -> Unit,
+) {
+    var input by rememberSaveable {
+        mutableStateOf(expense.confirmedAmount?.let { money(it).removePrefix("R$").trim() }.orEmpty())
+    }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val amount = parseBrlCents(input)
+    val invalid = submitted && amount == null
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(if (isPayment) "Registrar pagamento" else "Informar valor da conta") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${expense.name} · Vencimento em ${expense.dueDate.fullLabel()}")
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(80) },
+                    enabled = !saving,
+                    label = { Text(if (isPayment) "Valor pago (R$)" else "Valor real (R$)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    isError = invalid,
+                    supportingText = if (invalid) { { Text("Informe um valor igual ou maior que zero.") } } else null,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({
+                submitted = true
+                amount?.let(onSave)
+            }, enabled = !saving) { Text(if (isPayment) "Registrar" else "Salvar") }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("Cancelar") } },
+    )
 }
 
 private fun keyString(source: FinancialSource) = "${source.key.type.name}/${source.id}/${source.dueDate}"

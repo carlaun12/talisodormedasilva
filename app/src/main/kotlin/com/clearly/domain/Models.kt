@@ -81,11 +81,20 @@ data class RecurringExpense(
     val active: Boolean,
     val anchorDay: Int = nextDueDate.dayOfMonth,
     override val muted: Boolean = false,
+    val amountMode: RecurringAmountMode = RecurringAmountMode.FIXED,
+    val confirmedAmount: Long? = null,
 ) : FinancialSource {
     override val dueDate get() = nextDueDate
-    override val amountDue get() = if (active) amount else 0L
+    override val amountDue get() = if (active) {
+        if (amountMode == RecurringAmountMode.FIXED) amount else confirmedAmount ?: 0L
+    } else 0L
     override val key get() = SourceKey(SourceType.RECURRING, id)
 }
+
+enum class RecurringAmountMode { FIXED, AUTOMATIC, MANUAL }
+
+val FinancialSource.canRecordPayment: Boolean
+    get() = if (this is RecurringExpense && amountMode != RecurringAmountMode.FIXED) active else amountDue > 0
 
 data class Payment(
     val id: Long = 0,
@@ -113,4 +122,7 @@ data class UpcomingPayment(
     val name: String,
     val amount: Long,
     val date: LocalDate,
+    val amountStatus: AmountStatus = AmountStatus.CONFIRMED,
 )
+
+enum class AmountStatus { CONFIRMED, ESTIMATED, PENDING }

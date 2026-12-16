@@ -7,9 +7,11 @@ import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
 import com.clearly.domain.Portfolio
+import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
+import com.clearly.domain.canRecordPayment
 import com.clearly.domain.onDay
 import java.time.LocalDate
 import java.time.YearMonth
@@ -56,18 +58,42 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
         })
     }
 
+    override suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense) {
+        database.withTransaction {
+            val expense = checkNotNull(dao.expense(original.id))
+            check(expense.nextDueDate == original.dueDate)
+            val lastPaidDueDate = dao.lastPaidRecurringDueDate(expense.id)
+            check(lastPaidDueDate == null || edited.dueDate > lastPaidDueDate)
+            val sameDueDate = edited.dueDate == expense.nextDueDate
+            dao.update(expense.copy(
+                name = edited.name,
+                category = edited.category,
+                amount = edited.amount,
+                frequency = edited.frequency,
+                nextDueDate = edited.dueDate,
+                anchorDay = if (sameDueDate && edited.frequency == expense.frequency) expense.anchorDay else edited.anchorDay,
+                amountMode = edited.amountMode,
+                confirmedAmount = expense.confirmedAmount.takeIf {
+                    sameDueDate && edited.amountMode != RecurringAmountMode.FIXED
+                },
+            ))
+        }
+    }
+
     private suspend fun insert(source: FinancialSource) = when (source) {
         is Loan -> dao.insert(LoanEntity(source))
         is CreditCard -> dao.insert(CardEntity(source))
         is RecurringExpense -> dao.insert(RecurringEntity(source))
     }
 
-    override suspend fun markPaid(key: SourceKey, expectedDueDate: LocalDate, date: LocalDate) {
+    override suspend fun markPaid(key: SourceKey, expectedDueDate: LocalDate, date: LocalDate, actualAmount: Long?) {
         database.withTransaction {
             val source = find(key) ?: return@withTransaction
             // The due date changes on payment, making a retry of the same occurrence harmless.
-            if (source.dueDate != expectedDueDate || source.amountDue <= 0) return@withTransaction
-            val payment = source.amountDue
+            if (source.dueDate != expectedDueDate || !source.canRecordPayment) return@withTransaction
+            val payment = if (source is RecurringExpense && source.amountMode != RecurringAmountMode.FIXED) {
+                requireNotNull(actualAmount ?: source.confirmedAmount).also { require(it >= 0) }
+            } else source.amountDue
             val principalPaid = when (source) {
                 is Loan -> {
                     val principal = source.principalPaid()
@@ -88,6 +114,7 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
                 is RecurringExpense -> {
                     dao.update(RecurringEntity(source.copy(
                         nextDueDate = source.frequency.next(expectedDueDate, source.anchorDay),
+                        confirmedAmount = null,
                     )))
                     0L
                 }
@@ -96,6 +123,16 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
                 sourceType = key.type, sourceId = key.id, amount = payment,
                 date = date, dueDate = expectedDueDate, principalPaid = principalPaid,
             ))
+        }
+    }
+
+    override suspend fun confirmRecurringAmount(id: Long, expectedDueDate: LocalDate, amount: Long) {
+        require(amount >= 0)
+        database.withTransaction {
+            val expense = dao.expense(id) ?: return@withTransaction
+            check(expense.active && expense.amountMode != RecurringAmountMode.FIXED &&
+                expense.nextDueDate == expectedDueDate)
+            dao.update(expense.copy(confirmedAmount = amount))
         }
     }
 
@@ -108,7 +145,11 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
             if (active) {
                 while (nextDate < today) nextDate = expense.frequency.next(nextDate, expense.anchorDay)
             }
-            dao.update(expense.copy(active = active, nextDueDate = nextDate))
+            dao.update(expense.copy(
+                active = active,
+                nextDueDate = nextDate,
+                confirmedAmount = expense.confirmedAmount.takeIf { nextDate == expense.nextDueDate },
+            ))
         }
     }
 

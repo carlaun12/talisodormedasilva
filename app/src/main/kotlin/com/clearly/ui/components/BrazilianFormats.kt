@@ -1,5 +1,7 @@
 package com.clearly.ui.components
 
+import com.clearly.domain.AmountStatus
+import com.clearly.domain.UpcomingPayment
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -23,6 +25,12 @@ fun money(cents: Long): String =
     NumberFormat.getCurrencyInstance(BrazilianLocale).format(BigDecimal.valueOf(cents, 2))
 
 fun compactMoney(cents: Long): String = money(cents).removeSuffix(",00")
+
+internal fun UpcomingPayment.amountLabel(): String = when (amountStatus) {
+    AmountStatus.CONFIRMED -> money(amount)
+    AmountStatus.ESTIMATED -> "${money(amount)} (estimado)"
+    AmountStatus.PENDING -> "Valor pendente"
+}
 
 internal fun parseBrlCents(input: String): Long? {
     val amount = input.trim().removePrefix("R$").trim()

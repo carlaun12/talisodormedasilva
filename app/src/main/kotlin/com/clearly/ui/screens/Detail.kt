@@ -12,6 +12,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -29,11 +30,15 @@ import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
 import com.clearly.domain.Payment
+import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
+import com.clearly.domain.canRecordPayment
+import com.clearly.domain.estimateAmount
+import com.clearly.domain.projectPayment
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.components.CreditCardTile
 import com.clearly.ui.components.LoanCard
-import com.clearly.ui.components.RecurringRow
+import com.clearly.ui.components.amountLabel
 import com.clearly.ui.components.aprLabel
 import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
@@ -53,16 +58,24 @@ fun DetailScreen(
     onPay: () -> Unit,
     onMute: (Boolean) -> Unit,
     onToggle: (Boolean) -> Unit,
+    onEditAmount: () -> Unit,
+    onEditRecurring: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val recurring = source as? RecurringExpense
+    val variable = recurring?.amountMode?.let { it != RecurringAmountMode.FIXED } == true
     ScreenColumn {
         SectionTitle(source.name)
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(source.key.type.singular, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(money(source.amountDue), style = MaterialTheme.typography.displayLarge)
-                Text(if (source.amountDue > 0) "Vence em ${source.dueDate.fullLabel()}"
+                val projected = recurring?.takeIf { variable && it.active }?.let {
+                    it.projectPayment(it.dueDate, it.estimateAmount(data.portfolio.payments))
+                }
+                Text(projected?.amountLabel() ?: money(source.amountDue),
+                    style = if (projected == null) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium)
+                Text(if (source.canRecordPayment) "Vence em ${source.dueDate.fullLabel()}"
                     else if (source is RecurringExpense) "Pausada" else "Quitado")
                 val description = when (source) {
                     is Loan -> "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
@@ -73,11 +86,21 @@ fun DetailScreen(
                 Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (source.amountDue > 0) {
+        if (source.canRecordPayment) {
+            if (variable) {
+                OutlinedButton(onClick = onEditAmount, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                    Text("Informar valor da conta")
+                }
+            }
             Button(onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onPay()
             }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Marcar como pago") }
+        }
+        if (recurring != null) {
+            OutlinedButton(onClick = onEditRecurring, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text("Editar recorrência")
+            }
         }
         Surface(shape = MaterialTheme.shapes.medium) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {

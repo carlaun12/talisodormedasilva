@@ -12,6 +12,33 @@ internal fun monthlyInterest(cents: Long, apr: Double): Long = BigDecimal.valueO
     .divide(BigDecimal.valueOf(1200), 0, RoundingMode.HALF_UP)
     .longValueExact()
 
+fun RecurringExpense.estimateAmount(payments: List<Payment>): Long? {
+    val initialEstimate = amount.takeIf { it > 0 }
+    if (amountMode != RecurringAmountMode.AUTOMATIC) return initialEstimate
+    val recentAmounts = payments.asSequence()
+        .filter { it.key == key && it.dueDate < dueDate }
+        .sortedWith(compareByDescending<Payment> { it.dueDate }.thenByDescending { it.id })
+        .map { it.amount }
+        .take(if (confirmedAmount == null) 3 else 2)
+        .toList()
+    val amounts = listOfNotNull(confirmedAmount) + recentAmounts
+    if (amounts.isEmpty()) return initialEstimate
+    return amounts.fold(BigDecimal.ZERO) { sum, cents -> sum.add(BigDecimal.valueOf(cents)) }
+        .divide(BigDecimal.valueOf(amounts.size.toLong()), 0, RoundingMode.HALF_UP)
+        .longValueExact()
+}
+
+fun RecurringExpense.projectPayment(date: LocalDate, estimate: Long?): UpcomingPayment {
+    val actual = if (amountMode == RecurringAmountMode.FIXED) amount
+        else confirmedAmount.takeIf { date == dueDate }
+    val status = when {
+        actual != null -> AmountStatus.CONFIRMED
+        estimate != null -> AmountStatus.ESTIMATED
+        else -> AmountStatus.PENDING
+    }
+    return UpcomingPayment(key, name, actual ?: estimate ?: 0L, date, status)
+}
+
 class GetTotalOwed @Inject constructor() {
     operator fun invoke(portfolio: Portfolio): Long =
         portfolio.loans.sumOf(Loan::remaining) + portfolio.cards.sumOf(CreditCard::balance)
@@ -36,9 +63,9 @@ class GetUpcomingPayments @Inject constructor() {
     ): List<UpcomingPayment> {
         if (through < from) return emptyList()
         return portfolio.sources.asSequence()
-            .filter { it.amountDue > 0 }
+            .filter { it.canRecordPayment }
             .flatMap { source ->
-                schedule(source).takeWhile { it.date <= through }.filter {
+                schedule(source, portfolio.payments).takeWhile { it.date <= through }.filter {
                     it.date >= from || (includeOverdue && it.date == source.dueDate)
                 }
             }
@@ -46,15 +73,18 @@ class GetUpcomingPayments @Inject constructor() {
             .toList()
     }
 
-    private fun schedule(source: FinancialSource): Sequence<UpcomingPayment> = when (source) {
+    private fun schedule(source: FinancialSource, payments: List<Payment>): Sequence<UpcomingPayment> = when (source) {
         is Loan -> generateSequence(source) { loan ->
             val remaining = loan.remaining - loan.principalPaid()
             loan.copy(remaining = remaining, dueDate = YearMonth.from(loan.dueDate).plusMonths(1).onDay(loan.dueDay))
                 .takeIf { remaining > 0 }
         }.map { UpcomingPayment(it.key, it.name, it.amountDue, it.dueDate) }
         is CreditCard -> sequenceOf(UpcomingPayment(source.key, source.name, source.amountDue, source.dueDate))
-        is RecurringExpense -> generateSequence(source.dueDate) { source.frequency.next(it, source.anchorDay) }
-            .map { UpcomingPayment(source.key, source.name, source.amountDue, it) }
+        is RecurringExpense -> {
+            val estimate = source.estimateAmount(payments)
+            generateSequence(source.dueDate) { source.frequency.next(it, source.anchorDay) }
+                .map { source.projectPayment(it, estimate) }
+        }
     }
 }
 

@@ -75,6 +75,41 @@ class FinanceTest {
     }
 
     @Test
+    fun automaticRecurringForecastUsesTheThreeMostRecentActualAmounts() {
+        val due = LocalDate.of(2027, 5, 15)
+        val expense = RecurringExpense(1, "Luz", "Casa", 10_000, Frequency.MONTHLY, due, true,
+            amountMode = RecurringAmountMode.AUTOMATIC)
+        val history = listOf(18_000L, 16_000L, 14_000L, 9_000L).mapIndexed { index, cents ->
+            val pastDue = due.minusMonths(index + 1L)
+            Payment(sourceType = SourceType.RECURRING, sourceId = expense.id, amount = cents,
+                date = pastDue.plusDays(1), dueDate = pastDue)
+        }.reversed()
+        val upcoming = GetUpcomingPayments()
+        val portfolio = Portfolio(recurring = listOf(expense), payments = history)
+        assertEquals(16_000L, upcoming(portfolio, due, due).single().amount)
+
+        val confirmed = expense.copy(confirmedAmount = 17_342)
+        val schedule = upcoming(portfolio.copy(recurring = listOf(confirmed)), due, due.plusMonths(1))
+        assertEquals(listOf(17_342L, 17_114L), schedule.map { it.amount })
+        assertEquals(listOf(AmountStatus.CONFIRMED, AmountStatus.ESTIMATED), schedule.map { it.amountStatus })
+    }
+
+    @Test
+    fun variableRecurringForecastDistinguishesMissingAmountsFromZeroAndManualEstimates() {
+        val due = LocalDate.of(2027, 5, 15)
+        val pending = RecurringExpense(1, "Luz", "Casa", 0, Frequency.MONTHLY, due, true,
+            amountMode = RecurringAmountMode.AUTOMATIC)
+        val manual = pending.copy(id = 2, amount = 15_000, amountMode = RecurringAmountMode.MANUAL)
+        val zero = pending.copy(id = 3, confirmedAmount = 0)
+        val automaticWithFallback = pending.copy(id = 4, amount = 12_000)
+        val schedule = GetUpcomingPayments()(Portfolio(recurring = listOf(pending, manual, zero, automaticWithFallback)),
+            due, due)
+        assertEquals(listOf(0L, 15_000L, 0L, 12_000L), schedule.map { it.amount })
+        assertEquals(listOf(AmountStatus.PENDING, AmountStatus.ESTIMATED,
+            AmountStatus.CONFIRMED, AmountStatus.ESTIMATED), schedule.map { it.amountStatus })
+    }
+
+    @Test
     fun loanProjectionStopsAtTheFinalPartialPayment() {
         val january = LocalDate.of(2027, 1, 31)
         val loan = Loan(1, "Loan", "Auto", 10_000, 4_500, 0.0, 2_000, 31, 3, false, january)

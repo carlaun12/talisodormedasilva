@@ -47,7 +47,6 @@ import com.clearly.ui.components.money
 import com.clearly.ui.theme.ClearlySpacing
 import com.clearly.ui.theme.ClearlyThemeMode
 import com.clearly.ui.theme.LocalClearlyMode
-import java.time.LocalDate
 
 @Composable
 fun OverviewScreen(
@@ -162,22 +161,23 @@ private fun RecurringSection(
         SectionTitle("Próximas despesas recorrentes")
         Text("${money(data.recurringThisMonth)} neste mês", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        RecurringList(data.portfolio.recurring, data.today, onOpen, onToggle)
+        data.recurringForecastNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        RecurringList(data, onOpen, onToggle)
     }
 }
 
 @Composable
 private fun RecurringList(
-    expenses: List<RecurringExpense>,
-    today: LocalDate,
+    data: PortfolioContent.Ready,
     onOpen: (RecurringExpense) -> Unit,
     onToggle: (RecurringExpense, Boolean) -> Unit,
 ) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(horizontal = 8.dp)) {
-            expenses.forEachIndexed { index, expense ->
+            data.portfolio.recurring.forEachIndexed { index, expense ->
                 if (index > 0) HorizontalDivider()
-                RecurringRow(expense, today, { onOpen(expense) }, { onToggle(expense, it) })
+                RecurringRow(expense, data.today, { onOpen(expense) }, { onToggle(expense, it) },
+                    payments = data.portfolio.payments)
             }
         }
     }
