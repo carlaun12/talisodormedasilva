@@ -12,6 +12,7 @@ import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
 import com.clearly.domain.canRecordPayment
+import com.clearly.domain.canReopenAfterRemoving
 import com.clearly.domain.onDay
 import java.time.LocalDate
 import java.time.YearMonth
@@ -133,6 +134,18 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
             check(expense.active && expense.amountMode != RecurringAmountMode.FIXED &&
                 expense.nextDueDate == expectedDueDate)
             dao.update(expense.copy(confirmedAmount = amount))
+        }
+    }
+
+    override suspend fun removeRecurringPayment(paymentId: Long, reopenDueDate: Boolean) {
+        database.withTransaction {
+            val payment = dao.payment(paymentId) ?: return@withTransaction
+            require(payment.sourceType == SourceType.RECURRING)
+            val expense = checkNotNull(dao.expense(payment.sourceId))
+            val lastPaidDueDate = dao.lastPaidRecurringDueDate(expense.id)
+            check(reopenDueDate == expense.toModel().canReopenAfterRemoving(payment.toModel(), lastPaidDueDate))
+            if (reopenDueDate) dao.update(expense.copy(nextDueDate = payment.dueDate))
+            dao.deletePayment(paymentId)
         }
     }
 

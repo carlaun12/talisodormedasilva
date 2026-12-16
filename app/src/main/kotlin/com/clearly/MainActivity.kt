@@ -63,6 +63,7 @@ import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
 import com.clearly.domain.canRecordPayment
+import com.clearly.domain.canReopenAfterRemoving
 import com.clearly.ui.ClearlyViewModel
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.components.BottomNavBar
@@ -76,6 +77,7 @@ import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.screens.AddItemSheet
 import com.clearly.ui.screens.CategoryScreen
 import com.clearly.ui.screens.ContentMessage
+import com.clearly.ui.screens.DatabaseStorageDialog
 import com.clearly.ui.screens.DetailScreen
 import com.clearly.ui.screens.LoadingScreen
 import com.clearly.ui.screens.OverviewScreen
@@ -115,14 +117,17 @@ private fun ClearlyApp(model: ClearlyViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var addType by rememberSaveable { mutableStateOf<SourceType?>(null) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
+    var databaseDialog by rememberSaveable { mutableStateOf(false) }
     var remindersDialog by rememberSaveable { mutableStateOf(false) }
     var paymentKey by rememberSaveable { mutableStateOf<String?>(null) }
     var amountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var editRecurringKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var paymentToRemoveId by rememberSaveable { mutableStateOf<Long?>(null) }
     val ready = state.content as? PortfolioContent.Ready
     val sourceToPay = ready?.portfolio?.sources?.find { keyString(it) == paymentKey }
     val expenseToConfirm = ready?.portfolio?.recurring?.find { keyString(it) == amountKey && it.active }
     val recurringToEdit = ready?.portfolio?.recurring?.find { keyString(it) == editRecurringKey }
+    val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
 
     LifecycleResumeEffect(Unit) {
@@ -130,9 +135,9 @@ private fun ClearlyApp(model: ClearlyViewModel) {
         model.refreshReminders()
         onPauseOrDispose { }
     }
-    LaunchedEffect(state.actionMessage, formType) {
+    LaunchedEffect(state.actionMessage, formType, paymentToRemove, databaseDialog) {
         val message = state.actionMessage ?: return@LaunchedEffect
-        if (formType == null) {
+        if (formType == null && paymentToRemove == null && !databaseDialog) {
             snackbar.showSnackbar(message)
             model.dismissMessage()
         }
@@ -242,6 +247,10 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                                         model.dismissMessage()
                                         editRecurringKey = keyString(source)
                                     },
+                                    onRemovePayment = { payment ->
+                                        model.dismissMessage()
+                                        paymentToRemoveId = payment.id
+                                    },
                                 )
                             }
                         }
@@ -299,7 +308,51 @@ private fun ClearlyApp(model: ClearlyViewModel) {
                     onSave = { amount -> model.confirmAmount(expenseToConfirm, amount) { amountKey = null } })
             }
         }
-        if (themeDialog) ThemeDialog(state.theme, model::changeTheme) { themeDialog = false }
+        if (ready != null && paymentToRemove != null) {
+            val expense = ready.portfolio.recurring.find { it.key == paymentToRemove.key }
+            if (expense != null) {
+                val lastPaidDueDate = ready.portfolio.payments.asSequence()
+                    .filter { it.key == expense.key }.maxOfOrNull { it.dueDate }
+                val reopen = expense.canReopenAfterRemoving(paymentToRemove, lastPaidDueDate)
+                val close = {
+                    paymentToRemoveId = null
+                    model.dismissMessage()
+                }
+                AlertDialog(
+                    onDismissRequest = { if (!state.saving) close() },
+                    title = { Text("Excluir pagamento?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${money(paymentToRemove.amount)} pagos em ${paymentToRemove.date.fullLabel()}.")
+                            if (reopen) Text("O vencimento de ${paymentToRemove.dueDate.fullLabel()} voltará a ficar em aberto.")
+                            state.actionMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton({
+                            model.removeRecurringPayment(paymentToRemove, reopen) { paymentToRemoveId = null }
+                        }, enabled = !state.saving) { Text("Excluir") }
+                    },
+                    dismissButton = { TextButton(close, enabled = !state.saving) { Text("Cancelar") } },
+                )
+            }
+        }
+        if (themeDialog) ThemeDialog(state.theme, model::changeTheme, onStorage = {
+            model.dismissMessage()
+            themeDialog = false
+            databaseDialog = true
+        }) { themeDialog = false }
+        if (databaseDialog) {
+            val storage by model.storageState.collectAsStateWithLifecycle()
+            DatabaseStorageDialog(
+                storage, state.saving, state.actionMessage,
+                onMirroring = model::setDatabaseMirroring,
+                onExport = model::exportDatabase,
+                onRestore = model::restoreDatabase,
+                onRetry = model::retryDatabaseMirror,
+                onClose = { databaseDialog = false; model.dismissMessage() },
+            )
+        }
         if (remindersDialog) ReminderDialog(model::refreshReminders) { remindersDialog = false }
     }
 }
@@ -360,10 +413,13 @@ private fun ContentOrStatus(content: PortfolioContent, retry: () -> Unit, show: 
 }
 
 @Composable
-private fun ThemeDialog(selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode) -> Unit, onClose: () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text("Aparência") },
+private fun ThemeDialog(
+    selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode) -> Unit, onStorage: () -> Unit, onClose: () -> Unit,
+) {
+    AlertDialog(onDismissRequest = onClose, title = { Text("Configurações") },
         text = {
             Column {
+                Text("Aparência", style = MaterialTheme.typography.titleSmall)
                 ClearlyThemeMode.entries.forEach { mode ->
                     Row(Modifier.fillMaxWidth().clickable { onSelect(mode) },
                         verticalAlignment = Alignment.CenterVertically,
@@ -375,6 +431,7 @@ private fun ThemeDialog(selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode)
             }
         },
         confirmButton = { TextButton(onClose) { Text("Concluir") } },
+        dismissButton = { TextButton(onStorage) { Text("Dados e backup") } },
     )
 }
 

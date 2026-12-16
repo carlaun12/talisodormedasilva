@@ -39,6 +39,10 @@ fun RecurringExpense.projectPayment(date: LocalDate, estimate: Long?): UpcomingP
     return UpcomingPayment(key, name, actual ?: estimate ?: 0L, date, status)
 }
 
+fun RecurringExpense.canReopenAfterRemoving(payment: Payment, lastPaidDueDate: LocalDate?): Boolean =
+    payment.key == key && payment.dueDate == lastPaidDueDate && confirmedAmount == null &&
+        frequency.next(payment.dueDate, anchorDay) == dueDate
+
 class GetTotalOwed @Inject constructor() {
     operator fun invoke(portfolio: Portfolio): Long =
         portfolio.loans.sumOf(Loan::remaining) + portfolio.cards.sumOf(CreditCard::balance)

@@ -3,7 +3,9 @@ package com.clearly.domain
 import java.time.LocalDate
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FinanceTest {
@@ -72,6 +74,20 @@ class FinanceTest {
         assertEquals(listOf(january, LocalDate.of(2027, 2, 28), march),
             upcoming(portfolio, january, march).map { it.date })
         assertEquals(500L, GetDueThisMonth(upcoming)(portfolio, YearMonth.from(march)))
+    }
+
+    @Test
+    fun removingRecurringPaymentReopensOnlyAnUnchangedNextOccurrence() {
+        val january = LocalDate.of(2027, 1, 31)
+        val expense = RecurringExpense(1, "Água", "Casa", 500, Frequency.MONTHLY, january.plusMonths(1), true,
+            anchorDay = 31, amountMode = RecurringAmountMode.AUTOMATIC)
+        val payment = Payment(sourceType = SourceType.RECURRING, sourceId = expense.id, amount = 500,
+            date = january.minusDays(2), dueDate = january)
+
+        assertTrue(expense.canReopenAfterRemoving(payment, january))
+        assertFalse(expense.canReopenAfterRemoving(payment, january.plusDays(1)))
+        assertFalse(expense.copy(nextDueDate = expense.dueDate.plusDays(1)).canReopenAfterRemoving(payment, january))
+        assertFalse(expense.copy(confirmedAmount = 600).canReopenAfterRemoving(payment, january))
     }
 
     @Test

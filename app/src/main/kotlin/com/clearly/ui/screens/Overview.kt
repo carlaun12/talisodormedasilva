@@ -74,7 +74,7 @@ fun OverviewScreen(
             IconButton(onTheme) {
                 Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    AsyncImage(R.drawable.symbol_person, "Aparência", Modifier.size(22.dp),
+                    AsyncImage(R.drawable.symbol_person, "Configurações", Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer))
                 }
             }

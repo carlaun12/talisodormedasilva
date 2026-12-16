@@ -86,18 +86,33 @@ interface FinanceDao {
     @Query("SELECT * FROM cards ORDER BY dueDate, id") suspend fun cards(): List<CardEntity>
     @Query("SELECT * FROM recurring ORDER BY nextDueDate, id") suspend fun recurring(): List<RecurringEntity>
     @Query("SELECT * FROM payments ORDER BY date DESC, id DESC") suspend fun payments(): List<PaymentEntity>
+    @Query("SELECT * FROM setup") suspend fun setup(): List<SetupEntity>
 
     @Query("SELECT * FROM loans WHERE id = :id") suspend fun loan(id: Long): LoanEntity?
     @Query("SELECT * FROM cards WHERE id = :id") suspend fun card(id: Long): CardEntity?
     @Query("SELECT * FROM recurring WHERE id = :id") suspend fun expense(id: Long): RecurringEntity?
     @Query("SELECT MAX(dueDate) FROM payments WHERE sourceType = 'RECURRING' AND sourceId = :id")
     suspend fun lastPaidRecurringDueDate(id: Long): LocalDate?
+    @Query("SELECT * FROM payments WHERE id = :id")
+    suspend fun payment(id: Long): PaymentEntity?
+    @Query("DELETE FROM payments WHERE id = :id")
+    suspend fun deletePayment(id: Long)
 
     @Insert suspend fun insert(loan: LoanEntity)
     @Insert suspend fun insert(card: CardEntity)
     @Insert suspend fun insert(expense: RecurringEntity)
     @Insert suspend fun insert(payment: PaymentEntity)
     @Insert suspend fun insert(setup: SetupEntity)
+    @Insert suspend fun insertLoans(loans: List<LoanEntity>)
+    @Insert suspend fun insertCards(cards: List<CardEntity>)
+    @Insert suspend fun insertRecurring(recurring: List<RecurringEntity>)
+    @Insert suspend fun insertPayments(payments: List<PaymentEntity>)
+    @Insert suspend fun insertSetup(setup: List<SetupEntity>)
+    @Query("DELETE FROM loans") suspend fun deleteLoans()
+    @Query("DELETE FROM cards") suspend fun deleteCards()
+    @Query("DELETE FROM recurring") suspend fun deleteRecurring()
+    @Query("DELETE FROM payments") suspend fun deletePayments()
+    @Query("DELETE FROM setup") suspend fun deleteSetup()
     @Update suspend fun update(loan: LoanEntity)
     @Update suspend fun update(card: CardEntity)
     @Update suspend fun update(expense: RecurringEntity)
@@ -113,13 +128,15 @@ class DateConverter {
 
 @Database(
     entities = [LoanEntity::class, CardEntity::class, RecurringEntity::class, PaymentEntity::class, SetupEntity::class],
-    version = 2,
+    version = ClearlySchemaVersion,
     exportSchema = true,
 )
 @TypeConverters(DateConverter::class)
 abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
+
+internal const val ClearlySchemaVersion = 2
 
 internal val recurringAmountMigration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {

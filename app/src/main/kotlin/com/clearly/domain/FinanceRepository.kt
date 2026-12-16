@@ -11,6 +11,7 @@ interface FinanceRepository {
     suspend fun add(source: FinancialSource)
     suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense)
     suspend fun markPaid(key: SourceKey, expectedDueDate: LocalDate, date: LocalDate, actualAmount: Long? = null)
+    suspend fun removeRecurringPayment(paymentId: Long, reopenDueDate: Boolean)
     suspend fun confirmRecurringAmount(id: Long, expectedDueDate: LocalDate, amount: Long)
     suspend fun setRecurringActive(id: Long, active: Boolean)
     suspend fun setMuted(key: SourceKey, muted: Boolean)

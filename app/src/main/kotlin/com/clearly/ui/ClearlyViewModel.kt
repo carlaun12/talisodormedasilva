@@ -1,9 +1,11 @@
 package com.clearly.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.clearly.data.ReminderScheduler
+import com.clearly.data.DatabaseStorage
 import com.clearly.domain.AmountStatus
 import com.clearly.domain.ComputePayoffDate
 import com.clearly.domain.ComputeUtilization
@@ -68,6 +70,7 @@ class ClearlyViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val repository: FinanceRepository,
     private val reminders: ReminderScheduler,
+    private val databaseStorage: DatabaseStorage,
     private val markPaid: MarkPaid,
     private val toggleRecurring: ToggleRecurring,
     private val getTotalOwed: GetTotalOwed,
@@ -87,6 +90,7 @@ class ClearlyViewModel @Inject constructor(
         flow<PortfolioContent> {
             emit(PortfolioContent.Loading)
             repository.seedIfNeeded()
+            databaseStorage.refreshMirror()
             reminders.refresh()
             emitAll(combine(repository.observe(), today, ::summarize))
         }.catch { emit(PortfolioContent.Error) }
@@ -95,6 +99,8 @@ class ClearlyViewModel @Inject constructor(
     val state: StateFlow<ClearlyUiState> = combine(content, theme, status) { loaded, mode, (saving, message) ->
         ClearlyUiState(loaded, mode, saving, message)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ClearlyUiState(theme = theme.value))
+
+    val storageState = databaseStorage.state
 
     fun changeTheme(mode: ClearlyThemeMode) {
         theme.value = mode
@@ -109,6 +115,37 @@ class ClearlyViewModel @Inject constructor(
     fun dismissMessage() = status.update { (saving, _) -> saving to null }
     fun refreshReminders() = reminders.refresh()
 
+    fun setDatabaseMirroring(enabled: Boolean) = update(
+        message = if (enabled) "Cópia externa ativada" else "Cópia externa pausada",
+        refreshMirror = false,
+        failureMessage = "Não foi possível alterar a cópia externa. Verifique o acesso à pasta.",
+    ) {
+        databaseStorage.setMirroring(enabled)
+    }
+
+    fun exportDatabase() = update(
+        message = "Backup exportado",
+        refreshMirror = false,
+        failureMessage = "Não foi possível exportar o backup. Verifique o acesso e o espaço disponível.",
+    ) {
+        databaseStorage.export()
+    }
+
+    fun restoreDatabase(uri: Uri) = update(
+        message = "Backup restaurado",
+        failureMessage = "Não foi possível restaurar. Escolha um banco SQLite válido do Clearly.",
+    ) {
+        databaseStorage.restore(uri)
+    }
+
+    fun retryDatabaseMirror() = update(
+        message = "Cópia externa atualizada",
+        refreshMirror = false,
+        failureMessage = "Não foi possível atualizar a cópia externa. Verifique o acesso à pasta.",
+    ) {
+        check(databaseStorage.refreshMirror(preserveExisting = true))
+    }
+
     fun add(source: FinancialSource, onSuccess: () -> Unit) = update("Item adicionado", onSuccess) {
         repository.add(source)
     }
@@ -121,6 +158,11 @@ class ClearlyViewModel @Inject constructor(
     fun pay(source: FinancialSource, actualAmount: Long? = null, onSuccess: () -> Unit = {}) =
         update("Pagamento registrado", onSuccess) {
             markPaid(source.key, source.dueDate, LocalDate.now(), actualAmount)
+        }
+
+    fun removeRecurringPayment(payment: Payment, reopenDueDate: Boolean, onSuccess: () -> Unit) =
+        update("Pagamento excluído", onSuccess) {
+            repository.removeRecurringPayment(payment.id, reopenDueDate)
         }
 
     fun confirmAmount(expense: RecurringExpense, amount: Long, onSuccess: () -> Unit) = update(
@@ -140,6 +182,8 @@ class ClearlyViewModel @Inject constructor(
     private fun update(
         message: String? = null,
         onSuccess: () -> Unit = {},
+        refreshMirror: Boolean = true,
+        failureMessage: String = "Não foi possível salvar a alteração. Tente novamente.",
         action: suspend () -> Unit,
     ) {
         if (status.value.first) return
@@ -150,11 +194,13 @@ class ClearlyViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                status.value = false to "Não foi possível salvar a alteração. Tente novamente."
+                status.value = false to failureMessage
                 return@launch
             }
+            val mirrorUpToDate = !refreshMirror || databaseStorage.refreshMirror()
             onSuccess()
-            status.value = false to message
+            status.value = false to if (mirrorUpToDate) message else
+                "Dados salvos no app. A cópia externa está desatualizada."
             reminders.refresh()
         }
     }

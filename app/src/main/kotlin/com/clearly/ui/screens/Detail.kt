@@ -12,6 +12,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +61,7 @@ fun DetailScreen(
     onToggle: (Boolean) -> Unit,
     onEditAmount: () -> Unit,
     onEditRecurring: () -> Unit,
+    onRemovePayment: (Payment) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val recurring = source as? RecurringExpense
@@ -122,7 +124,8 @@ fun DetailScreen(
             }
             is RecurringExpense -> Unit
         }
-        PaymentHistory(data.portfolio.payments.filter { it.key == source.key })
+        PaymentHistory(data.portfolio.payments.filter { it.key == source.key }, saving,
+            onRemovePayment.takeIf { recurring != null })
     }
 }
 
@@ -189,7 +192,7 @@ private fun rememberBaseline(
 }
 
 @Composable
-private fun PaymentHistory(payments: List<Payment>) {
+private fun PaymentHistory(payments: List<Payment>, saving: Boolean, onRemove: ((Payment) -> Unit)?) {
     SectionTitle("Histórico de pagamentos")
     if (payments.isEmpty()) {
         ContentMessage("Nenhum pagamento registrado", "Os pagamentos registrados aparecem aqui.")
@@ -198,9 +201,16 @@ private fun PaymentHistory(payments: List<Payment>) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 payments.forEachIndexed { index, payment ->
                     if (index > 0) HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = if (onRemove == null) 12.dp else 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(payment.date.fullLabel(), Modifier.weight(1f))
                         Text(money(payment.amount), style = MaterialTheme.typography.labelLarge)
+                        if (onRemove != null) TextButton({ onRemove(payment) }, enabled = !saving) {
+                            Text("Excluir")
+                        }
                     }
                 }
             }
