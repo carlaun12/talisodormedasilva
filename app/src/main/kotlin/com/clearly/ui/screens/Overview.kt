@@ -25,16 +25,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import com.clearly.R
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
 import com.clearly.ui.PortfolioContent
+import com.clearly.ui.components.ClearlyIcon
 import com.clearly.ui.components.CreditCardTile
 import com.clearly.ui.components.DebtFreeCountdownCard
 import com.clearly.ui.components.LoanCard
@@ -69,13 +67,13 @@ fun OverviewScreen(
                 Text("Clearly", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("Olá", style = MaterialTheme.typography.titleLarge)
             }
-            IconButton(onTimeline) { Symbol(R.drawable.symbol_calendar_month, "Calendário de pagamentos") }
-            IconButton(onReminders) { Symbol(R.drawable.symbol_notifications, "Configurações de notificações") }
+            IconButton(onTimeline) { Symbol(ClearlyIcon.CALENDAR_MONTH, "Calendário de pagamentos") }
+            IconButton(onReminders) { Symbol(ClearlyIcon.NOTIFICATIONS, "Configurações de notificações") }
             IconButton(onTheme) {
                 Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    AsyncImage(R.drawable.symbol_person, "Configurações", Modifier.size(22.dp),
-                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimaryContainer))
+                    Symbol(ClearlyIcon.PERSON, "Configurações",
+                        modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
         }

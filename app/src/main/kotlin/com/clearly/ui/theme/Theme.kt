@@ -1,18 +1,13 @@
 package com.clearly.ui.theme
 
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.tooling.preview.Preview
 import com.clearly.domain.SourceType
 
 enum class ClearlyThemeMode(val label: String) {
@@ -55,15 +50,7 @@ fun ClearlyTheme(mode: ClearlyThemeMode = ClearlyThemeMode.SYSTEM, content: @Com
             outline = ClearlyColors.MutedText, outlineVariant = Color(0xFFCBD5E1),
         )
     }
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            (view.context as? androidx.activity.ComponentActivity)?.let { activity ->
-                val bar = if (resolved == ClearlyThemeMode.DARK) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
-                activity.enableEdgeToEdge(bar, bar)
-            }
-        }
-    }
+    ClearlySystemBars(resolved == ClearlyThemeMode.DARK)
     CompositionLocalProvider(LocalClearlyMode provides resolved) {
         MaterialTheme(
             colorScheme = scheme,
@@ -92,7 +79,3 @@ fun categoryColor(type: SourceType): Color = when (LocalClearlyMode.current) {
         SourceType.RECURRING -> Color(0xFFA21CAF)
     }
 }
-
-@Preview(name = "Claro", showBackground = true, widthDp = 390)
-@Preview(name = "Escuro", showBackground = true, widthDp = 390, uiMode = 0x20)
-annotation class ClearlyPreviews

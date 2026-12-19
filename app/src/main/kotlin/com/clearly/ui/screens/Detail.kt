@@ -44,6 +44,7 @@ import com.clearly.ui.components.aprLabel
 import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
+import com.clearly.ui.components.methodLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.percent
 import java.time.LocalDate
@@ -124,7 +125,7 @@ fun DetailScreen(
             }
             is RecurringExpense -> Unit
         }
-        PaymentHistory(data.portfolio.payments.filter { it.key == source.key }, saving,
+        PaymentHistory(data.portfolio.payments.filter { it.key == source.key }, data.portfolio.cards, saving,
             onRemovePayment.takeIf { recurring != null })
     }
 }
@@ -192,7 +193,12 @@ private fun rememberBaseline(
 }
 
 @Composable
-private fun PaymentHistory(payments: List<Payment>, saving: Boolean, onRemove: ((Payment) -> Unit)?) {
+private fun PaymentHistory(
+    payments: List<Payment>,
+    cards: List<CreditCard>,
+    saving: Boolean,
+    onRemove: ((Payment) -> Unit)?,
+) {
     SectionTitle("Histórico de pagamentos")
     if (payments.isEmpty()) {
         ContentMessage("Nenhum pagamento registrado", "Os pagamentos registrados aparecem aqui.")
@@ -206,7 +212,13 @@ private fun PaymentHistory(payments: List<Payment>, saving: Boolean, onRemove: (
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(payment.date.fullLabel(), Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(payment.date.fullLabel())
+                            payment.methodLabel(cards)?.let {
+                                Text(it, style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         Text(money(payment.amount), style = MaterialTheme.typography.labelLarge)
                         if (onRemove != null) TextButton({ onRemove(payment) }, enabled = !saving) {
                             Text("Excluir")

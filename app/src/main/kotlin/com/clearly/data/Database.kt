@@ -11,12 +11,11 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.PrimaryKey
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Frequency
 import com.clearly.domain.Loan
 import com.clearly.domain.Payment
+import com.clearly.domain.PaymentMethod
 import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
@@ -72,9 +71,9 @@ data class RecurringEntity(
 data class PaymentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0, val sourceType: SourceType,
     val sourceId: Long, val amount: Long, val date: LocalDate, val dueDate: LocalDate,
-    val principalPaid: Long,
+    val principalPaid: Long, val method: PaymentMethod? = null, val cardId: Long? = null,
 ) {
-    fun toModel() = Payment(id, sourceType, sourceId, amount, date, dueDate, principalPaid)
+    fun toModel() = Payment(id, sourceType, sourceId, amount, date, dueDate, principalPaid, method, cardId)
 }
 
 @Entity(tableName = "setup")
@@ -136,11 +135,4 @@ abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
 
-internal const val ClearlySchemaVersion = 2
-
-internal val recurringAmountMigration = object : Migration(1, 2) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE recurring ADD COLUMN amountMode TEXT NOT NULL DEFAULT 'FIXED'")
-        db.execSQL("ALTER TABLE recurring ADD COLUMN confirmedAmount INTEGER")
-    }
-}
+internal const val ClearlySchemaVersion = 3

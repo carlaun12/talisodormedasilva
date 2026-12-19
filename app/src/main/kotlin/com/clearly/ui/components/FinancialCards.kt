@@ -45,7 +45,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.clearly.R
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
@@ -137,7 +136,7 @@ private fun HeroStat(label: String, value: String, modifier: Modifier) {
 fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val repaid = if (loan.principal > 0) (loan.principal - loan.remaining).toDouble() / loan.principal else 0.0
     val accent = categoryColor(SourceType.LOAN)
-    val icon = if (loan.type.equals("Imobiliário", ignoreCase = true) || loan.type.equals("Mortgage", ignoreCase = true)) R.drawable.symbol_home else sourceIcon(SourceType.LOAN)
+    val icon = if (loan.type.equals("Imobiliário", ignoreCase = true) || loan.type.equals("Mortgage", ignoreCase = true)) ClearlyIcon.HOME else sourceIcon(SourceType.LOAN)
     Surface(modifier.clip(MaterialTheme.shapes.medium).pressable(onClick), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Column(Modifier.padding(ClearlySpacing.card), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +194,7 @@ fun CreditCardTile(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Symbol(R.drawable.symbol_credit_card, tint = Color.White)
+            Symbol(ClearlyIcon.CREDIT_CARD, null, tint = Color.White)
             Text(card.network, color = Color.White, style = MaterialTheme.typography.labelMedium)
         }
         Text(card.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -254,10 +253,10 @@ fun DebtFreeCountdownCard(remaining: String, onOpen: () -> Unit, modifier: Modif
 }
 
 @Composable
-internal fun IconTile(icon: Int, accent: Color, circle: Boolean = false) {
+internal fun IconTile(icon: ClearlyIcon, accent: Color, circle: Boolean = false) {
     Box(Modifier.size(44.dp).clip(if (circle) CircleShape else MaterialTheme.shapes.small)
         .background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-        Symbol(icon, tint = accent)
+        Symbol(icon, null, tint = accent)
     }
 }
 

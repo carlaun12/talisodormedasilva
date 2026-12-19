@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.clearly.R
 import com.clearly.domain.SourceType
 import com.clearly.ui.theme.ClearlyColors
 import java.time.LocalDate
@@ -114,11 +113,11 @@ fun WeekStrip(start: LocalDate, selected: LocalDate, onSelect: (LocalDate) -> Un
     }
 }
 
-enum class Destination(val route: String, val label: String, val icon: Int, val category: SourceType? = null) {
-    HOME("home", "Início", R.drawable.symbol_home),
-    LOANS("loans", "Empréstimos", R.drawable.symbol_account_balance, SourceType.LOAN),
-    CARDS("cards", "Cartões", R.drawable.symbol_credit_card, SourceType.CARD),
-    RECURRING("recurring", "Recorrentes", R.drawable.symbol_autorenew, SourceType.RECURRING),
+enum class Destination(val route: String, val label: String, val icon: ClearlyIcon, val category: SourceType? = null) {
+    HOME("home", "Início", ClearlyIcon.HOME),
+    LOANS("loans", "Empréstimos", ClearlyIcon.ACCOUNT_BALANCE, SourceType.LOAN),
+    CARDS("cards", "Cartões", ClearlyIcon.CREDIT_CARD, SourceType.CARD),
+    RECURRING("recurring", "Recorrentes", ClearlyIcon.AUTORENEW, SourceType.RECURRING),
 }
 
 @Composable
@@ -132,7 +131,7 @@ fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit, onAdd: 
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) { placeable.placeRelative(0, -6.dp.roundToPx()) }
                     }, shape = CircleShape, containerColor = colors.primary, contentColor = colors.onPrimary) {
-                        Symbol(R.drawable.symbol_add, "Adicionar", colors.onPrimary)
+                        Symbol(ClearlyIcon.ADD, "Adicionar", tint = colors.onPrimary)
                     }
                 }
             }
@@ -140,7 +139,7 @@ fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit, onAdd: 
                 selected == destination,
                 onClick = { onSelect(destination) },
                 icon = { Symbol(destination.icon, if (selected == destination) null else destination.label,
-                    if (selected == destination) colors.primary else colors.onSurfaceVariant) },
+                    tint = if (selected == destination) colors.primary else colors.onSurfaceVariant) },
                 label = { Text(destination.label, textAlign = TextAlign.Center) },
                 alwaysShowLabel = false,
                 colors = NavigationBarItemDefaults.colors(

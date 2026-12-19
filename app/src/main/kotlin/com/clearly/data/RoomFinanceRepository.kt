@@ -6,6 +6,7 @@ import com.clearly.domain.CreditCard
 import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
+import com.clearly.domain.PaymentMethod
 import com.clearly.domain.Portfolio
 import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
@@ -87,11 +88,27 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
         is RecurringExpense -> dao.insert(RecurringEntity(source))
     }
 
-    override suspend fun markPaid(key: SourceKey, expectedDueDate: LocalDate, date: LocalDate, actualAmount: Long?) {
+    override suspend fun markPaid(
+        key: SourceKey,
+        expectedDueDate: LocalDate,
+        date: LocalDate,
+        actualAmount: Long?,
+        method: PaymentMethod?,
+        cardId: Long?,
+    ) {
         database.withTransaction {
             val source = find(key) ?: return@withTransaction
             // The due date changes on payment, making a retry of the same occurrence harmless.
             if (source.dueDate != expectedDueDate || !source.canRecordPayment) return@withTransaction
+            val paymentMethod: PaymentMethod?
+            val paymentCardId: Long?
+            if (source is RecurringExpense) {
+                paymentMethod = requireNotNull(method) { "A forma de pagamento é obrigatória para recorrências." }
+                paymentCardId = validatePaymentCard(paymentMethod, cardId)
+            } else {
+                paymentMethod = null
+                paymentCardId = null
+            }
             val payment = if (source is RecurringExpense && source.amountMode != RecurringAmountMode.FIXED) {
                 requireNotNull(actualAmount ?: source.confirmedAmount).also { require(it >= 0) }
             } else source.amountDue
@@ -123,6 +140,7 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
             dao.insert(PaymentEntity(
                 sourceType = key.type, sourceId = key.id, amount = payment,
                 date = date, dueDate = expectedDueDate, principalPaid = principalPaid,
+                method = paymentMethod, cardId = paymentCardId,
             ))
         }
     }
@@ -174,6 +192,13 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
                 SourceType.RECURRING -> dao.expense(key.id)?.let { dao.update(it.copy(muted = muted)) }
             }
         }
+    }
+
+    private suspend fun validatePaymentCard(method: PaymentMethod, cardId: Long?): Long? {
+        if (!method.requiresCard) return null
+        val linkedCardId = requireNotNull(cardId) { "Escolha o cartão usado no pagamento." }
+        requireNotNull(dao.card(linkedCardId)) { "O cartão escolhido não existe no portfólio." }
+        return linkedCardId
     }
 
     private suspend fun find(key: SourceKey): FinancialSource? = when (key.type) {

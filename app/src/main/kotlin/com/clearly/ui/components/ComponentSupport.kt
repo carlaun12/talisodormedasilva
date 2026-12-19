@@ -1,6 +1,5 @@
 package com.clearly.ui.components
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -21,22 +20,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.clearly.R
 import com.clearly.domain.SourceType
 
-@DrawableRes
-fun sourceIcon(type: SourceType): Int = when (type) {
-    SourceType.LOAN -> R.drawable.symbol_account_balance
-    SourceType.CARD -> R.drawable.symbol_credit_card
-    SourceType.RECURRING -> R.drawable.symbol_autorenew
+fun sourceIcon(type: SourceType): ClearlyIcon = when (type) {
+    SourceType.LOAN -> ClearlyIcon.ACCOUNT_BALANCE
+    SourceType.CARD -> ClearlyIcon.CREDIT_CARD
+    SourceType.RECURRING -> ClearlyIcon.AUTORENEW
 }
 
 @Composable
-fun Symbol(@DrawableRes id: Int, description: String? = null, tint: Color = MaterialTheme.colorScheme.onSurface) {
-    Icon(painterResource(id), description, Modifier.size(24.dp), tint)
+fun Symbol(
+    icon: ClearlyIcon,
+    description: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Icon(rememberIconPainter(icon), description, modifier.size(24.dp), tint)
 }
 
 @Composable

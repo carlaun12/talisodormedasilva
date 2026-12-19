@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Clearly"
 include(":app")
+include(":desktop")

@@ -10,7 +10,14 @@ interface FinanceRepository {
     suspend fun seedIfNeeded()
     suspend fun add(source: FinancialSource)
     suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense)
-    suspend fun markPaid(key: SourceKey, expectedDueDate: LocalDate, date: LocalDate, actualAmount: Long? = null)
+    suspend fun markPaid(
+        key: SourceKey,
+        expectedDueDate: LocalDate,
+        date: LocalDate,
+        actualAmount: Long? = null,
+        method: PaymentMethod? = null,
+        cardId: Long? = null,
+    )
     suspend fun removeRecurringPayment(paymentId: Long, reopenDueDate: Boolean)
     suspend fun confirmRecurringAmount(id: Long, expectedDueDate: LocalDate, amount: Long)
     suspend fun setRecurringActive(id: Long, active: Boolean)
@@ -18,8 +25,14 @@ interface FinanceRepository {
 }
 
 class MarkPaid @Inject constructor(private val repository: FinanceRepository) {
-    suspend operator fun invoke(key: SourceKey, dueDate: LocalDate, date: LocalDate, actualAmount: Long? = null) =
-        repository.markPaid(key, dueDate, date, actualAmount)
+    suspend operator fun invoke(
+        key: SourceKey,
+        dueDate: LocalDate,
+        date: LocalDate,
+        actualAmount: Long? = null,
+        method: PaymentMethod? = null,
+        cardId: Long? = null,
+    ) = repository.markPaid(key, dueDate, date, actualAmount, method, cardId)
 }
 
 class ToggleRecurring @Inject constructor(private val repository: FinanceRepository) {

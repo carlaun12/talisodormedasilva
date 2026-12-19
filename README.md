@@ -1,12 +1,12 @@
 # Clearly
 
-Clearly is a local Android app for tracking loans, credit cards, and recurring expenses. The overview shows outstanding debt, the amount due this month, recorded payments, and the next due date. Open the calendar icon for the payment timeline or use the bottom navigation to browse each category.
+Clearly is a local finance app for Android and Linux with a shared Compose UI. It tracks loans, credit cards, and recurring expenses. The overview shows outstanding debt, the amount due this month, recorded payments, and the next due date. Open the calendar icon for the payment timeline or use the bottom navigation to browse each category.
 
 The interface uses Brazilian Portuguese and Brazilian reais (BRL). Forms accept values such as `1.234,56` and dates such as `15/01/2027`. Existing amounts keep their stored number of centavos.
 
-## Run
+## Android build
 
-Use JDK 17 or newer and Android SDK Platform 36. Open the project in Android Studio, or run the Gradle wrapper.
+Use JDK 17 (or newer) and Android SDK Platform 36. Open the project in Android Studio, or run the Gradle wrapper.
 
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
@@ -14,11 +14,63 @@ Use JDK 17 or newer and Android SDK Platform 36. Open the project in Android Stu
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The app runs on Android 8.0 (API 26) or newer. By default, debug builds seed sample items and one recorded mortgage payment on first launch. A fresh release installation starts with an empty portfolio.
 
-Use this command to build a debug APK that starts empty on a fresh installation.
+For real use, build a debug APK that starts empty on a fresh installation with `-PclearlyDemoData=false`:
 
 ```sh
 ./gradlew :app:assembleDebug -PclearlyDemoData=false
 ```
+
+## Desktop
+
+The desktop app uses the same shared Compose UI and runs on Linux with JDK 17. Start it from the project root:
+
+```sh
+./gradlew :desktop:run
+```
+
+Build a self-contained Linux distributable with:
+
+```sh
+./gradlew :desktop:createDistributable
+```
+
+The app image is written under `desktop/build/compose/binaries/main/app/Clearly/`, and the executable is:
+
+```sh
+./desktop/build/compose/binaries/main/app/Clearly/bin/Clearly
+```
+
+The packaging includes all JDK modules needed by Compose, Room, and SQLite (`includeAllModules`), so the bundled runtime does not depend on the installed JDK.
+
+### Desktop database path
+
+The desktop app resolves its SQLite database in this order:
+
+1. If `CLEARLY_DB` is set to a non-empty value, the app uses exactly that SQLite file path (for example, `$HOME/.local/share/clearly/<SERIAL>/clearly.db`). `CLEARLY_DB` must be a database file path, not a directory.
+2. If `CLEARLY_DB` is unset and `$HOME/.local/share/clearly` contains exactly one device folder with a `clearly.db` file, the app uses `$HOME/.local/share/clearly/<SERIAL>/clearly.db`.
+3. If there is no such device folder, the app uses `$HOME/.local/share/clearly/desktop.db` with no demo data.
+4. If several device folders exist, the app refuses to guess and asks you to set `CLEARLY_DB` to the desired database file.
+
+For example, to run the desktop app against a synchronized device copy:
+
+```sh
+CLEARLY_DB="$HOME/.local/share/clearly/SERIAL/clearly.db" ./gradlew :desktop:run
+```
+
+The desktop window reads the local database without replacing it. Changes applied by `scripts/clearly_sync.py` are detected through `PRAGMA data_version` on a dedicated observer connection and reloaded in place. The storage dialog shows the active path, and the reminders dialog explains that payment notifications are available in the Android app. The theme is stored in the desktop preferences and the interface uses Brazilian Portuguese and reais.
+
+## Optional local sync
+
+To mirror data between Android and Linux, `scripts/clearly_sync.py` uses Python 3 and an authorized `adb` connection over USB or an already-paired WiFi connection. It does not pair devices, install apps, or log table contents. It requires the debug Android app and uses `run-as com.clearly` with `sqlite3` on the device.
+
+Run one initial sync with `--once` before opening the Linux app, then run the loop every 30 seconds while the app is running:
+
+```sh
+python3 scripts/clearly_sync.py --serial SERIAL --once
+python3 scripts/clearly_sync.py --serial SERIAL
+```
+
+`SERIAL` is the Android device serial, containing only letters and digits. Without `--once`, the script repeats every 30 seconds (or the value of `--interval`). The Linux copy is stored at `~/.local/share/clearly/<SERIAL>/clearly.db`. Before sending Linux changes to Android, the script waits for the Android app (`com.clearly`) to be closed. If both sides changed or the state is ambiguous, it stops and reports a conflict without overwriting either side. It also refuses to overwrite populated data with an empty database. See [docs/sync.md](docs/sync.md) for discovery, validation, backups, and conflict details.
 
 ## Design
 
@@ -40,4 +92,16 @@ The display, title, body, label, and caption scales are 40/44, 20/28, 14/20, 12/
 
 Recording a payment stores a history entry and advances that item's due date. It does not transfer money. Amounts are stored as integer cents. Loan payments apply estimated monthly interest before reducing principal. Card payments reduce the captured statement balance. The payoff calculator assumes a fixed APR, a fixed monthly payment, and no new charges. An estimate is unavailable if the payment cannot reduce principal or the payoff exceeds 100 years.
 
-The bell opens notification settings. WorkManager queues reminders for three days and one day before a due date. Android may defer delivery. Each item's detail screen has a reminder switch. Room stores the portfolio and payments locally.
+For recurring expenses, each transaction records its own payment method: Pix, Boleto, Débito automático, or Cartão de crédito. Choosing Cartão de crédito requires selecting a card already in the portfolio, and the card is shown with the method in the payment history. Recording a recurring payment only stores the payment and advances its next due date; it does not change any loan or card balance. Payments recorded before payment methods were added remain in history without a method label.
+
+On Android, the bell opens notification settings. WorkManager queues reminders for three days and one day before a due date; Android may defer delivery. Each item's detail screen has a reminder switch. Payment reminders are Android-only, so the desktop reminders dialog explains that they are available in the Android app. Room stores the portfolio and payments locally.
+
+## Tests
+
+Run the Android unit tests, desktop tests, and sync script tests:
+
+```sh
+./gradlew :app:testDebugUnitTest
+./gradlew :desktop:test
+python3 -B -m unittest scripts.test_clearly_sync -v
+```

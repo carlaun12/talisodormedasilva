@@ -96,6 +96,13 @@ enum class RecurringAmountMode { FIXED, AUTOMATIC, MANUAL }
 val FinancialSource.canRecordPayment: Boolean
     get() = if (this is RecurringExpense && amountMode != RecurringAmountMode.FIXED) active else amountDue > 0
 
+enum class PaymentMethod(val label: String, val requiresCard: Boolean = false) {
+    PIX("Pix"),
+    BOLETO("Boleto"),
+    AUTO_DEBIT("Débito automático"),
+    CREDIT_CARD("Cartão de crédito", requiresCard = true),
+}
+
 data class Payment(
     val id: Long = 0,
     val sourceType: SourceType,
@@ -104,6 +111,8 @@ data class Payment(
     val date: LocalDate,
     val dueDate: LocalDate,
     val principalPaid: Long = 0,
+    val method: PaymentMethod? = null,
+    val cardId: Long? = null,
 ) {
     val key get() = SourceKey(sourceType, sourceId)
 }

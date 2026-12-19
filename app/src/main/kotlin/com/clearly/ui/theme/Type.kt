@@ -1,28 +1,14 @@
 package com.clearly.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.clearly.R
 
-@OptIn(ExperimentalTextApi::class)
-private fun variableFamily(font: Int, heavy: Int = 800) = FontFamily(
-    *listOf(400, 500, 700, 800).map { weight ->
-        Font(font, weight = FontWeight(weight), variationSettings = FontVariation.Settings(
-            FontVariation.weight(weight.coerceAtMost(heavy)),
-        ))
-    }.toTypedArray(),
-)
-
-private val jakarta = variableFamily(R.font.plus_jakarta)
-private val space = variableFamily(R.font.space_grotesk, heavy = 700)
-private val dmSans = variableFamily(R.font.dm_sans)
-internal val fraunces = variableFamily(R.font.fraunces)
+private val jakarta = variableFontFamily(ClearlyFont.PLUS_JAKARTA)
+private val space = variableFontFamily(ClearlyFont.SPACE_GROTESK, heavy = 700)
+private val dmSans = variableFontFamily(ClearlyFont.DM_SANS)
+internal val fraunces = variableFontFamily(ClearlyFont.FRAUNCES)
 
 internal fun clearlyTypography(mode: ClearlyThemeMode): Typography {
     val body = when (mode) {

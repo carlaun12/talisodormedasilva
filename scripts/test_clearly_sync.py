@@ -1,0 +1,689 @@
+import contextlib
+import io
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import clearly_sync as sync  # noqa: E402
+
+SCHEMA = sync.load_schema()
+REMOTE_PATTERN = re.compile(r"cache/clearly-sync-[0-9a-f]+\.db")
+
+
+def sample_rows(loan_remaining=900, card_balance=500, recurring_amount=100, payment_amount=50):
+    return {
+        "loans": [
+            {
+                "id": 1,
+                "name": "Empréstimo",
+                "type": "MORTGAGE",
+                "principal": 1000,
+                "remaining": loan_remaining,
+                "apr": 0.05,
+                "monthlyPayment": 100,
+                "dueDay": 10,
+                "termMonthsLeft": 9,
+                "autopay": 0,
+                "dueDate": 20000,
+                "muted": 0,
+                "trackedSince": None,
+            }
+        ],
+        "cards": [
+            {
+                "id": 1,
+                "name": "Cartão",
+                "network": "VISA",
+                "last4": "1234",
+                "balance": card_balance,
+                "creditLimit": 2000,
+                "minPayment": 50,
+                "dueDate": 20010,
+                "apr": 0.1,
+                "dueDay": 5,
+                "muted": 0,
+                "trackedSince": None,
+            }
+        ],
+        "recurring": [
+            {
+                "id": 1,
+                "name": "Assinatura",
+                "category": "Lazer",
+                "amount": recurring_amount,
+                "frequency": "MONTHLY",
+                "nextDueDate": 20020,
+                "active": 1,
+                "anchorDay": 20,
+                "muted": 0,
+                "amountMode": "FIXED",
+                "confirmedAmount": None,
+            }
+        ],
+        "payments": [
+            {
+                "id": 1,
+                "sourceType": "LOAN",
+                "sourceId": 1,
+                "amount": payment_amount,
+                "date": 19990,
+                "dueDate": 20000,
+                "principalPaid": 40,
+                "method": None,
+                "cardId": None,
+            }
+        ],
+        "setup": [{"id": 1}],
+    }
+
+
+def table_schema(name):
+    return next(table for table in SCHEMA.tables if table.name == name)
+
+
+def make_db(path, rows=None, user_version=None, identity=None, table_overrides=None):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    conn = sqlite3.connect(str(path))
+    try:
+        for table in SCHEMA.tables:
+            if table_overrides and table.name in table_overrides:
+                create_sql = table_overrides[table.name]
+            else:
+                create_sql = table.create_sql.replace("${TABLE_NAME}", table.name)
+            conn.execute(create_sql)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS room_master_table "
+            "(id INTEGER PRIMARY KEY, identity_hash TEXT)"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO room_master_table (id, identity_hash) VALUES (42, ?)",
+            (identity or SCHEMA.identity_hash,),
+        )
+        conn.execute(f"PRAGMA user_version = {SCHEMA.version if user_version is None else user_version}")
+        for table_name, table_rows in (rows or {}).items():
+            for row in table_rows:
+                columns = list(row)
+                quoted = ", ".join(sync.quote_ident(column) for column in columns)
+                placeholders = ", ".join("?" for _ in columns)
+                conn.execute(
+                    f"INSERT INTO {sync.quote_ident(table_name)} ({quoted}) VALUES ({placeholders})",
+                    [row[column] for column in columns],
+                )
+        conn.commit()
+    finally:
+        conn.close()
+    os.chmod(path, 0o600)
+    return path
+
+
+def replace_db(path, rows):
+    path = Path(path)
+    if path.exists():
+        path.unlink()
+    return make_db(path, rows)
+
+
+def update_db(path, sql, parameters=()):
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute(sql, parameters)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_info(path):
+    return sync.inspect_database(Path(path), SCHEMA)
+
+
+class FakeAndroid:
+    def __init__(self, db_path, workdir, running=False):
+        self.db_path = Path(db_path)
+        self.workdir = Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        self.running = running
+        self.apply_calls = []
+
+    def pull_snapshot(self):
+        destination = self.workdir / f"pull-{uuid.uuid4().hex}.db"
+        sync.backup_database(self.db_path, destination)
+        try:
+            return destination.read_bytes()
+        finally:
+            if destination.exists():
+                destination.unlink()
+
+    def apply_snapshots(self, old_snapshot, new_snapshot, sql_builder):
+        self.apply_calls.append((old_snapshot, new_snapshot))
+        work = self.workdir / f"apply-{uuid.uuid4().hex}"
+        work.mkdir()
+        old_path = work / "old.db"
+        new_path = work / "new.db"
+        current_path = work / "current.db"
+        old_path.write_bytes(old_snapshot)
+        new_path.write_bytes(new_snapshot)
+        shutil.copyfile(self.db_path, current_path)
+        script = sql_builder(str(old_path), str(new_path))
+        conn = sqlite3.connect(str(current_path))
+        try:
+            conn.executescript(script)
+            conn.commit()
+        except sqlite3.Error as exc:
+            raise sync.SyncError(f"falha simulada ao aplicar no Android: {exc}") from exc
+        finally:
+            conn.close()
+        shutil.copyfile(current_path, self.db_path)
+
+    def is_app_running(self):
+        return self.running
+
+
+class FakeAdb:
+    def __init__(self, devices_output, serialno="ABC123", getprop_rc=0):
+        self.devices_output = devices_output
+        self.serialno = serialno
+        self.getprop_rc = getprop_rc
+        self.calls = []
+
+    def run(self, args, stdin=None):
+        self.calls.append(list(args))
+        if list(args) == ["devices", "-l"]:
+            return sync.CommandResult(0, self.devices_output.encode("utf-8"), b"")
+        if len(args) >= 3 and args[0] == "-s" and list(args[2:]) == ["shell", "getprop", "ro.serialno"]:
+            return sync.CommandResult(
+                self.getprop_rc, (self.serialno + "\n").encode("utf-8"), b""
+            )
+        return sync.CommandResult(1, b"", b"comando inesperado")
+
+
+class FakeShellAdb:
+    def __init__(self, snapshot=b"snapshot"):
+        self.snapshot = snapshot
+        self.calls = []
+
+    def run(self, args, stdin=None):
+        args = list(args)
+        self.calls.append((args, stdin))
+        if len(args) >= 3 and args[2] == "exec-out":
+            return sync.CommandResult(0, self.snapshot, b"")
+        if len(args) >= 3 and args[2] == "shell":
+            return sync.CommandResult(0, b"", b"")
+        return sync.CommandResult(1, b"", b"comando inesperado")
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+
+class DiscoveryTest(TempDirTest):
+    def test_prefers_usb_when_both_are_available(self):
+        devices = (
+            "List of devices attached\n"
+            "ABC123\tdevice usb:1-1\n"
+            "adb-ABC123-suffix._adb-tls-connect._tcp\tdevice\n"
+        )
+        adb = FakeAdb(devices)
+        self.assertEqual(sync.discover_target("ABC123", adb), "ABC123")
+        self.assertIn(["-s", "ABC123", "shell", "getprop", "ro.serialno"], adb.calls)
+
+    def test_uses_paired_mdns_when_usb_is_absent(self):
+        service = "adb-ABC123-suffix._adb-tls-connect._tcp"
+        adb = FakeAdb(f"List of devices attached\n{service}\tdevice\n")
+        self.assertEqual(sync.discover_target("ABC123", adb), service)
+
+    def test_rejects_mismatched_hardware_serial(self):
+        adb = FakeAdb("List of devices attached\nABC123\tdevice\n", serialno="OTHER")
+        with self.assertRaises(sync.SyncError) as caught:
+            sync.discover_target("ABC123", adb)
+        self.assertTrue(caught.exception.fatal)
+
+    def test_reports_missing_device_as_transient(self):
+        adb = FakeAdb("List of devices attached\n")
+        with self.assertRaises(sync.SyncError) as caught:
+            sync.discover_target("ABC123", adb)
+        self.assertFalse(caught.exception.fatal)
+
+    def test_cli_requires_alphanumeric_serial(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                sync.parse_args(["--serial", "ABC-123"])
+            with self.assertRaises(SystemExit):
+                sync.parse_args([])
+
+    def test_cli_accepts_once_and_interval(self):
+        args = sync.parse_args(["--serial", "ABC123", "--once", "--interval", "5"])
+        self.assertTrue(args.once)
+        self.assertEqual(args.interval, 5)
+
+
+class AndroidSnapshotCleanupTest(TempDirTest):
+    def shell_commands(self, adb):
+        return [
+            args[-1]
+            for args, _ in adb.calls
+            if len(args) >= 3 and args[2] == "shell"
+        ]
+
+    def test_pull_uses_readonly_and_cleans_remote_sidecars(self):
+        adb = FakeShellAdb(b"conteudo")
+        device = sync.AdbDevice(adb, "ABC123")
+        self.assertEqual(device.pull_snapshot(), b"conteudo")
+        commands = self.shell_commands(adb)
+        backup_command = next(command for command in commands if ".backup" in command)
+        self.assertIn("sqlite3 -readonly databases/clearly.db", backup_command)
+        remote = REMOTE_PATTERN.search(backup_command).group(0)
+        cleanup_command = commands[-1]
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            self.assertIn(f"{remote}{suffix}", cleanup_command)
+
+    def test_apply_cleans_both_remote_snapshots_and_sidecars(self):
+        adb = FakeShellAdb()
+        device = sync.AdbDevice(adb, "ABC123")
+        device.apply_snapshots(b"antigo", b"novo", lambda old, new: "SELECT 1;\n")
+        commands = self.shell_commands(adb)
+        cleanup_commands = [
+            command for command in commands if "run-as com.clearly rm -f " in command
+        ]
+        self.assertEqual(len(cleanup_commands), 2)
+        remotes = [REMOTE_PATTERN.search(command).group(0) for command in cleanup_commands]
+        self.assertEqual(len(set(remotes)), 2)
+        for command, remote in zip(cleanup_commands, remotes):
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                self.assertIn(f"{remote}{suffix}", command)
+
+    def test_remove_database_files_does_not_touch_live_database(self):
+        snapshot = self.root / "snapshot.db"
+        snapshot.write_bytes(b"snapshot")
+        for suffix in ("-wal", "-shm", "-journal"):
+            Path(f"{snapshot}{suffix}").write_bytes(b"sidecar")
+        live = self.root / "live.db"
+        live.write_bytes(b"live")
+        sync.remove_database_files(snapshot)
+        self.assertFalse(snapshot.exists())
+        for suffix in ("-wal", "-shm", "-journal"):
+            self.assertFalse(Path(f"{snapshot}{suffix}").exists())
+        self.assertTrue(live.exists())
+
+
+class ValidationTest(TempDirTest):
+    def test_accepts_valid_database(self):
+        path = make_db(self.root / "valid.db", sample_rows())
+        info = db_info(path)
+        self.assertFalse(info.empty)
+
+    def test_setup_only_database_is_empty(self):
+        path = make_db(self.root / "setup-only.db", {"setup": [{"id": 1}]})
+        self.assertTrue(db_info(path).empty)
+
+    def test_inspection_uses_consistent_read_transaction(self):
+        path = make_db(self.root / "wal.db", sample_rows(loan_remaining=900))
+        conn = sqlite3.connect(str(path))
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        finally:
+            conn.close()
+        before = db_info(path).logical_hash
+        real_validate = sync.validate_database
+
+        def validate_then_write(conn, schema):
+            real_validate(conn, schema)
+            update_db(path, "UPDATE loans SET remaining = ?", (700,))
+
+        with mock.patch.object(sync, "validate_database", validate_then_write):
+            info = sync.inspect_database(path, SCHEMA)
+        self.assertEqual(info.logical_hash, before)
+
+    def test_rejects_wrong_user_version(self):
+        path = make_db(self.root / "version.db", sample_rows(), user_version=2)
+        with self.assertRaises(sync.SyncError):
+            db_info(path)
+
+    def test_rejects_wrong_room_identity(self):
+        path = make_db(self.root / "identity.db", sample_rows(), identity="outro-hash")
+        with self.assertRaises(sync.SyncError):
+            db_info(path)
+
+    def test_rejects_wrong_columns(self):
+        path = make_db(
+            self.root / "columns.db",
+            {},
+            table_overrides={"loans": 'CREATE TABLE "loans" ("id" INTEGER PRIMARY KEY)'},
+        )
+        with self.assertRaises(sync.SyncError):
+            db_info(path)
+
+    def test_rejects_non_database_file(self):
+        path = self.root / "broken.db"
+        path.write_bytes(b"isto nao e um banco sqlite" * 100)
+        with self.assertRaises(sync.SyncError):
+            db_info(path)
+
+
+class LogicalHashTest(TempDirTest):
+    def test_row_order_does_not_change_hash(self):
+        rows = sample_rows()
+        rows["loans"].append(
+            {
+                "id": 2,
+                "name": "Segundo",
+                "type": "PERSONAL",
+                "principal": 500,
+                "remaining": 400,
+                "apr": 0.02,
+                "monthlyPayment": 50,
+                "dueDay": 15,
+                "termMonthsLeft": 8,
+                "autopay": 0,
+                "dueDate": 20005,
+                "muted": 0,
+                "trackedSince": None,
+            }
+        )
+        first = make_db(self.root / "a.db", rows)
+        reversed_rows = {name: list(reversed(values)) for name, values in rows.items()}
+        second = make_db(self.root / "b.db", reversed_rows)
+        self.assertEqual(db_info(first).logical_hash, db_info(second).logical_hash)
+
+    def test_data_change_changes_hash(self):
+        first = make_db(self.root / "a.db", sample_rows(loan_remaining=900))
+        second = make_db(self.root / "b.db", sample_rows(loan_remaining=800))
+        self.assertNotEqual(db_info(first).logical_hash, db_info(second).logical_hash)
+
+
+class LocalApplyTest(TempDirTest):
+    def test_applies_snapshot_inside_transaction(self):
+        local = make_db(self.root / "local.db", sample_rows(loan_remaining=900))
+        snapshot = make_db(self.root / "snapshot.db", sample_rows(loan_remaining=700))
+        before = db_info(local).logical_hash
+        target = db_info(snapshot).logical_hash
+        sync.apply_snapshot_to_local(local, snapshot, before, target, SCHEMA)
+        self.assertEqual(db_info(local).logical_hash, target)
+
+    def test_rolls_back_when_expected_hash_does_not_match(self):
+        local = make_db(self.root / "local.db", sample_rows(loan_remaining=900))
+        snapshot = make_db(self.root / "snapshot.db", sample_rows(loan_remaining=700))
+        before = db_info(local).logical_hash
+        with self.assertRaises(sync.SyncError):
+            sync.apply_snapshot_to_local(local, snapshot, "hash-incorreto", db_info(snapshot).logical_hash, SCHEMA)
+        self.assertEqual(db_info(local).logical_hash, before)
+
+    def test_fails_without_partial_write_when_database_is_busy(self):
+        local = make_db(self.root / "local.db", sample_rows(loan_remaining=900))
+        snapshot = make_db(self.root / "snapshot.db", sample_rows(loan_remaining=700))
+        before = db_info(local).logical_hash
+        blocker = sqlite3.connect(str(local), isolation_level=None)
+        try:
+            blocker.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(sync.SyncError):
+                sync.apply_snapshot_to_local(
+                    local,
+                    snapshot,
+                    before,
+                    db_info(snapshot).logical_hash,
+                    SCHEMA,
+                    busy_timeout_ms=50,
+                )
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+        self.assertEqual(db_info(local).logical_hash, before)
+
+    def test_android_sql_aborts_on_divergence(self):
+        main = make_db(self.root / "main.db", sample_rows(loan_remaining=900))
+        old = make_db(self.root / "old.db", sample_rows(loan_remaining=800))
+        new = make_db(self.root / "new.db", sample_rows(loan_remaining=700))
+        before = db_info(main).logical_hash
+        script = sync.build_android_apply_sql(SCHEMA, str(old), str(new))
+        conn = sqlite3.connect(str(main))
+        try:
+            with self.assertRaises(sqlite3.Error):
+                conn.executescript(script)
+        finally:
+            conn.close()
+        self.assertEqual(db_info(main).logical_hash, before)
+
+    def test_android_sql_applies_only_when_old_snapshot_matches(self):
+        main = make_db(self.root / "main.db", sample_rows(loan_remaining=900))
+        old = make_db(self.root / "old.db", sample_rows(loan_remaining=900))
+        new = make_db(self.root / "new.db", sample_rows(loan_remaining=700))
+        target = db_info(new).logical_hash
+        script = sync.build_android_apply_sql(SCHEMA, str(old), str(new))
+        conn = sqlite3.connect(str(main))
+        try:
+            conn.executescript(script)
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(db_info(main).logical_hash, target)
+
+
+class SyncFlowTest(TempDirTest):
+    def setUp(self):
+        super().setUp()
+        self.serial = "ABC123"
+        self.state = self.root / "state"
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.android = self.root / "android" / "clearly.db"
+        self.paths = sync.StatePaths(self.serial, self.state)
+        self.paths.ensure()
+
+    def run_sync(self, running=False, timeout=0):
+        device = FakeAndroid(self.android, self.work, running=running)
+        result = sync.sync_once(
+            self.serial,
+            device,
+            SCHEMA,
+            state_root=self.state,
+            sleep=lambda _: None,
+            log=lambda _: None,
+            app_close_timeout=timeout,
+        )
+        return result, device
+
+    def test_initial_import_only_when_local_is_absent(self):
+        make_db(self.android, sample_rows())
+        result, device = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertTrue(self.paths.local_db.exists())
+        android_hash = db_info(self.android).logical_hash
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, android_hash)
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertIsNotNone(baseline)
+        self.assertEqual(baseline.android_hash, android_hash)
+        self.assertEqual(baseline.linux_hash, android_hash)
+        self.assertEqual(device.apply_calls, [])
+        self.assertEqual(stat.S_IMODE(self.paths.local_db.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.paths.directory.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.paths.baseline.stat().st_mode), 0o600)
+
+    def test_equal_databases_converge_without_baseline(self):
+        make_db(self.android, sample_rows())
+        make_db(self.paths.local_db, sample_rows())
+        result, device = self.run_sync()
+        self.assertEqual(result, "iguais")
+        self.assertEqual(device.apply_calls, [])
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertIsNotNone(baseline)
+        self.assertEqual(baseline.android_hash, baseline.linux_hash)
+
+    def test_equal_databases_do_not_rewrite_correct_baseline(self):
+        make_db(self.android, sample_rows())
+        make_db(self.paths.local_db, sample_rows())
+        self.run_sync()
+        baseline_stat = self.paths.baseline.stat()
+        baseline_bytes = self.paths.baseline.read_bytes()
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_bytes)
+        self.assertEqual(self.paths.baseline.stat().st_ino, baseline_stat.st_ino)
+
+    def test_wal_sync_cycles_leave_no_temporary_files_in_cache(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        conn = sqlite3.connect(str(self.android))
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        finally:
+            conn.close()
+        self.run_sync()
+        update_db(self.android, "UPDATE loans SET remaining = ?", (800,))
+        self.run_sync()
+        update_db(self.paths.local_db, "UPDATE loans SET remaining = ?", (700,))
+        self.run_sync()
+        self.assertEqual(list(self.paths.cache.iterdir()), [])
+
+    def test_android_change_updates_local_with_backup(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        self.run_sync()
+        update_db(self.android, "UPDATE loans SET remaining = ?", (800,))
+        android_hash = db_info(self.android).logical_hash
+        result, device = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, android_hash)
+        self.assertEqual(device.apply_calls, [])
+        backups = list(self.paths.backups.glob("clearly-local-*.db"))
+        self.assertEqual(len(backups), 1)
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.android_hash, android_hash)
+        self.assertEqual(baseline.linux_hash, android_hash)
+
+    def test_linux_change_pushes_to_android_after_app_closes(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        self.run_sync()
+        update_db(self.paths.local_db, "UPDATE loans SET remaining = ?", (700,))
+        local_hash = db_info(self.paths.local_db).logical_hash
+        result, device = self.run_sync(running=False)
+        self.assertEqual(result, "linux-para-android")
+        self.assertEqual(db_info(self.android).logical_hash, local_hash)
+        self.assertEqual(len(device.apply_calls), 1)
+        backups = list(self.paths.backups.glob("clearly-android-*.db"))
+        self.assertEqual(len(backups), 1)
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.android_hash, local_hash)
+        self.assertEqual(baseline.linux_hash, local_hash)
+
+    def test_linux_change_waits_for_open_app_and_does_not_write(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        self.run_sync()
+        update_db(self.paths.local_db, "UPDATE loans SET remaining = ?", (700,))
+        android_hash = db_info(self.android).logical_hash
+        with self.assertRaises(sync.SyncError):
+            self.run_sync(running=True, timeout=0)
+        self.assertEqual(db_info(self.android).logical_hash, android_hash)
+
+    def test_different_databases_without_baseline_stop(self):
+        make_db(self.android, sample_rows(loan_remaining=800))
+        make_db(self.paths.local_db, sample_rows(loan_remaining=900))
+        local_hash = db_info(self.paths.local_db).logical_hash
+        android_hash = db_info(self.android).logical_hash
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, local_hash)
+        self.assertEqual(db_info(self.android).logical_hash, android_hash)
+        self.assertFalse(self.paths.baseline.exists())
+
+    def test_both_sides_changed_stop_without_overwrite(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        self.run_sync()
+        baseline_before = self.paths.baseline.read_bytes()
+        update_db(self.android, "UPDATE loans SET remaining = ?", (800,))
+        update_db(self.paths.local_db, "UPDATE loans SET remaining = ?", (700,))
+        local_hash = db_info(self.paths.local_db).logical_hash
+        android_hash = db_info(self.android).logical_hash
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, local_hash)
+        self.assertEqual(db_info(self.android).logical_hash, android_hash)
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+
+    def test_empty_local_is_not_pushed_over_populated_android(self):
+        make_db(self.android, sample_rows())
+        self.run_sync()
+        replace_db(self.paths.local_db, {})
+        android_hash = db_info(self.android).logical_hash
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertEqual(db_info(self.android).logical_hash, android_hash)
+
+    def test_empty_android_is_not_pulled_over_populated_local(self):
+        make_db(self.android, sample_rows())
+        self.run_sync()
+        replace_db(self.android, {})
+        local_hash = db_info(self.paths.local_db).logical_hash
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, local_hash)
+
+    def test_setup_only_android_is_not_pulled_over_populated_local(self):
+        make_db(self.android, sample_rows())
+        self.run_sync()
+        replace_db(self.android, {"setup": [{"id": 1}]})
+        local_hash = db_info(self.paths.local_db).logical_hash
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertEqual(db_info(self.paths.local_db).logical_hash, local_hash)
+
+    def test_concurrent_local_edit_after_commit_is_not_overwritten(self):
+        make_db(self.android, sample_rows(loan_remaining=900))
+        self.run_sync()
+        update_db(self.android, "UPDATE loans SET remaining = ?", (800,))
+        baseline_before = self.paths.baseline.read_bytes()
+        real_apply = sync.apply_snapshot_to_local
+
+        def apply_then_concurrent_edit(*args, **kwargs):
+            real_apply(*args, **kwargs)
+            update_db(self.paths.local_db, "UPDATE loans SET remaining = ?", (650,))
+
+        with mock.patch.object(sync, "apply_snapshot_to_local", apply_then_concurrent_edit):
+            with self.assertRaises(sync.SyncError) as caught:
+                self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        conn = sqlite3.connect(str(self.paths.local_db))
+        try:
+            remaining = conn.execute("SELECT remaining FROM loans WHERE id = 1").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(remaining, 650)
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+
+    def test_instance_lock_blocks_second_execution(self):
+        with sync.InstanceLock(self.paths.lock):
+            with self.assertRaises(sync.SyncError) as caught:
+                with sync.InstanceLock(self.paths.lock):
+                    pass
+            self.assertTrue(caught.exception.fatal)
+        with sync.InstanceLock(self.paths.lock):
+            pass
+
+    def test_wait_for_app_closed_reports_timeout(self):
+        device = FakeAndroid(self.android, self.work, running=True)
+        with self.assertRaises(sync.SyncError):
+            sync.wait_for_app_closed(device, sleep=lambda _: None, timeout=0)
+        device.running = False
+        sync.wait_for_app_closed(device, sleep=lambda _: None, timeout=0)
+
+
+if __name__ == "__main__":
+    unittest.main()

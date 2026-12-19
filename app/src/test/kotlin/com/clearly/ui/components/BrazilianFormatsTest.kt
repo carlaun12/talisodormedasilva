@@ -1,5 +1,9 @@
 package com.clearly.ui.components
 
+import com.clearly.domain.CreditCard
+import com.clearly.domain.Payment
+import com.clearly.domain.PaymentMethod
+import com.clearly.domain.SourceType
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -35,5 +39,24 @@ class BrazilianFormatsTest {
         assertNull(parseDateInput("01/13/2028"))
         assertNull(parseDateInput("27381928"))
         assertNull(parseDateInput("2703"))
+    }
+
+    @Test
+    fun describesPaymentMethodAndLinkedCardForHistory() {
+        val date = LocalDate.of(2027, 1, 10)
+        val card = CreditCard(7, "Visa Sapphire", "Visa", "4820", 0, 100_000, 0, date, 0.0)
+        fun payment(method: PaymentMethod?, cardId: Long? = null) = Payment(
+            sourceType = SourceType.RECURRING, sourceId = 1, amount = 2_500,
+            date = date, dueDate = date, method = method, cardId = cardId,
+        )
+
+        assertEquals("Pix", payment(PaymentMethod.PIX).methodLabel(listOf(card)))
+        assertEquals("Boleto", payment(PaymentMethod.BOLETO).methodLabel(emptyList()))
+        assertEquals("Débito automático", payment(PaymentMethod.AUTO_DEBIT).methodLabel(emptyList()))
+        assertEquals("Cartão de crédito · Visa Sapphire •••• 4820",
+            payment(PaymentMethod.CREDIT_CARD, card.id).methodLabel(listOf(card)))
+        assertEquals("Cartão de crédito", payment(PaymentMethod.CREDIT_CARD, card.id).methodLabel(emptyList()))
+        assertEquals("Cartão de crédito", payment(PaymentMethod.CREDIT_CARD, 99).methodLabel(listOf(card)))
+        assertNull(payment(null).methodLabel(listOf(card)))
     }
 }

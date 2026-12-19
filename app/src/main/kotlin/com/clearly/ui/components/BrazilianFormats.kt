@@ -1,6 +1,9 @@
 package com.clearly.ui.components
 
 import com.clearly.domain.AmountStatus
+import com.clearly.domain.CreditCard
+import com.clearly.domain.Payment
+import com.clearly.domain.PaymentMethod
 import com.clearly.domain.UpcomingPayment
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -30,6 +33,13 @@ internal fun UpcomingPayment.amountLabel(): String = when (amountStatus) {
     AmountStatus.CONFIRMED -> money(amount)
     AmountStatus.ESTIMATED -> "${money(amount)} (estimado)"
     AmountStatus.PENDING -> "Valor pendente"
+}
+
+fun Payment.methodLabel(cards: List<CreditCard>): String? {
+    val method = method ?: return null
+    if (method != PaymentMethod.CREDIT_CARD) return method.label
+    val card = cards.find { it.id == cardId } ?: return method.label
+    return "${method.label} · ${card.name} •••• ${card.last4}"
 }
 
 internal fun parseBrlCents(input: String): Long? {

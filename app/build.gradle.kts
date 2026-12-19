@@ -60,6 +60,5 @@ dependencies {
     implementation("androidx.hilt:hilt-work:1.3.0")
     ksp("androidx.hilt:hilt-compiler:1.3.0")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
-    implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     testImplementation("junit:junit:4.13.2")
 }
