@@ -44,6 +44,7 @@ import com.clearly.ui.components.aprLabel
 import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
+import com.clearly.ui.components.hasInstallmentPlan
 import com.clearly.ui.components.methodLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.percent
@@ -68,7 +69,7 @@ fun DetailScreen(
     val recurring = source as? RecurringExpense
     val variable = recurring?.amountMode?.let { it != RecurringAmountMode.FIXED } == true
     ScreenColumn {
-        SectionTitle(source.name)
+        SectionTitle(if (source is Loan) source.displayName else source.name)
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(source.key.type.singular, style = MaterialTheme.typography.labelLarge,
@@ -81,8 +82,18 @@ fun DetailScreen(
                 Text(if (source.canRecordPayment) "Vence em ${source.dueDate.fullLabel()}"
                     else if (source is RecurringExpense) "Pausada" else "Quitado")
                 val description = when (source) {
-                    is Loan -> "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
-                        if (source.autopay) " · Débito automático" else ""
+                    is Loan -> if (source.hasInstallmentPlan) {
+                        val paid = source.paidInstallments ?: 0
+                        val total = source.totalInstallments ?: 0
+                        buildString {
+                            append("Recebido ${money(source.principal)} · Parcela ${money(source.monthlyPayment)}")
+                            append("\n$paid de $total parcelas pagas · Restante ${money(source.remaining)}")
+                            source.firstDueDate?.let { append("\nPrimeiro vencimento em ${it.fullLabel()}") }
+                        }
+                    } else {
+                        "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
+                            if (source.autopay) " · Débito automático" else ""
+                    }
                     is CreditCard -> "Saldo de ${money(source.balance)} · ${aprLabel(source.apr)} a.a."
                     is RecurringExpense -> "${source.category} · ${source.frequency.label}"
                 }
@@ -115,8 +126,10 @@ fun DetailScreen(
             }
         }
         when (source) {
-            is Loan -> PayoffPanel(source.key.id, source.remaining, source.apr, source.monthlyPayment,
-                maxOf(data.today, source.dueDate), payoff)
+            is Loan -> if (!source.hasInstallmentPlan) {
+                PayoffPanel(source.key.id, source.remaining, source.apr, source.monthlyPayment,
+                    maxOf(data.today, source.dueDate), payoff)
+            }
             is CreditCard -> {
                 val usage = utilization(source)
                 Text("Uso do limite: ${percent(usage)}")

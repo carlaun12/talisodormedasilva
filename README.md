@@ -70,7 +70,7 @@ python3 scripts/clearly_sync.py --serial SERIAL --once
 python3 scripts/clearly_sync.py --serial SERIAL
 ```
 
-`SERIAL` is the Android device serial, containing only letters and digits. Without `--once`, the script repeats every 30 seconds (or the value of `--interval`). The Linux copy is stored at `~/.local/share/clearly/<SERIAL>/clearly.db`. Before sending Linux changes to Android, the script waits for the Android app (`com.clearly`) to be closed. If both sides changed or the state is ambiguous, it stops and reports a conflict without overwriting either side. It also refuses to overwrite populated data with an empty database. See [docs/sync.md](docs/sync.md) for discovery, validation, backups, and conflict details.
+`SERIAL` is the Android device serial, containing only letters and digits. Without `--once`, the script repeats every 30 seconds (or the value of `--interval`). The Linux copy is stored at `~/.local/share/clearly/<SERIAL>/clearly.db`. Before sending Linux changes to Android, the script waits for the Android app (`com.clearly`) to be closed. If both sides changed or the state is ambiguous, it stops and reports a conflict without overwriting either side. It also refuses to overwrite populated data with an empty database. Sync supports Room schema versions 3 and 4, accepts a v3 baseline after upgrading to v4, and does not migrate the local database automatically: if the Android and Linux schema versions differ, it stops without writing and asks you to open both updated apps. See [docs/sync.md](docs/sync.md) for discovery, validation, backups, and conflict details.
 
 ## Design
 
@@ -90,7 +90,9 @@ The display, title, body, label, and caption scales are 40/44, 20/28, 14/20, 12/
 
 ## Payments and reminders
 
-Recording a payment stores a history entry and advances that item's due date. It does not transfer money. Amounts are stored as integer cents. Loan payments apply estimated monthly interest before reducing principal. Card payments reduce the captured statement balance. The payoff calculator assumes a fixed APR, a fixed monthly payment, and no new charges. An estimate is unavailable if the payment cannot reduce principal or the payoff exceeds 100 years.
+Recording a payment stores a history entry and advances that item's due date. It does not transfer money. Amounts are stored as integer cents. Installment loans use five fields: amount received, installment amount, total installments, paid installments, and first due date. Their outstanding balance is calculated from the unpaid installments (remaining installments × installment amount) without inferring interest, so progress is shown by installments. Loans created before this feature are preserved as legacy loans with their existing balance, payment, and payoff behavior.
+
+Loan payments apply estimated monthly interest before reducing principal. Card payments reduce the captured statement balance. The payoff calculator assumes a fixed APR, a fixed monthly payment, and no new charges. An estimate is unavailable if the payment cannot reduce principal or the payoff exceeds 100 years.
 
 For recurring expenses, each transaction records its own payment method: Pix, Boleto, Débito automático, or Cartão de crédito. Choosing Cartão de crédito requires selecting a card already in the portfolio, and the card is shown with the method in the payment history. Recording a recurring payment only stores the payment and advances its next due date; it does not change any loan or card balance. Payments recorded before payment methods were added remain in history without a method label.
 

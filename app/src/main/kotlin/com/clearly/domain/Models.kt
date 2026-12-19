@@ -31,6 +31,8 @@ sealed interface FinancialSource {
     val key: SourceKey
 }
 
+private val automaticFirstDueSuffix = Regex(" · 1º vencimento \\d{2}/\\d{2}/\\d{4}$")
+
 // Monetary amounts are represented as integer Brazilian centavos. APR is an annual percentage.
 data class Loan(
     override val id: Long = 0,
@@ -46,9 +48,17 @@ data class Loan(
     override val dueDate: LocalDate,
     override val muted: Boolean = false,
     val trackedSince: LocalDate? = null,
+    val totalInstallments: Int? = null,
 ) : FinancialSource {
     override val amountDue get() = minOf(monthlyPayment, remaining + monthlyInterest(remaining, apr))
     override val key get() = SourceKey(SourceType.LOAN, id)
+
+    val paidInstallments: Int? get() = totalInstallments?.let { it - termMonthsLeft }
+    val firstDueDate: LocalDate? get() = paidInstallments?.let { paid ->
+        YearMonth.from(dueDate).minusMonths(paid.toLong()).onDay(dueDay)
+    }
+    val displayName: String
+        get() = if ((paidInstallments ?: 0) > 1) name.replace(automaticFirstDueSuffix, "") else name
 
     fun principalPaid(): Long = (amountDue - monthlyInterest(remaining, apr)).coerceIn(0, remaining)
 }

@@ -132,27 +132,42 @@ private fun HeroStat(label: String, value: String, modifier: Modifier) {
     }
 }
 
+internal val Loan.hasInstallmentPlan: Boolean
+    get() = totalInstallments != null
+
 @Composable
 fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val repaid = if (loan.principal > 0) (loan.principal - loan.remaining).toDouble() / loan.principal else 0.0
+    val installment = loan.hasInstallmentPlan
+    val paid = loan.paidInstallments ?: 0
+    val total = loan.totalInstallments ?: 0
+    val repaid = when {
+        installment && total > 0 -> paid.toDouble() / total
+        !installment && loan.principal > 0 -> (loan.principal - loan.remaining).toDouble() / loan.principal
+        else -> 0.0
+    }
     val accent = categoryColor(SourceType.LOAN)
-    val icon = if (loan.type.equals("Imobiliário", ignoreCase = true) || loan.type.equals("Mortgage", ignoreCase = true)) ClearlyIcon.HOME else sourceIcon(SourceType.LOAN)
+    val icon = if (!installment && (loan.type.equals("Imobiliário", ignoreCase = true) ||
+            loan.type.equals("Mortgage", ignoreCase = true))) ClearlyIcon.HOME else sourceIcon(SourceType.LOAN)
     Surface(modifier.clip(MaterialTheme.shapes.medium).pressable(onClick), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
         Column(Modifier.padding(ClearlySpacing.card), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val detail = "${aprLabel(loan.apr)} a.a. · faltam ${durationLabel(loan.termMonthsLeft)}"
+                val detail = if (installment) {
+                    "$paid de $total parcelas pagas"
+                } else {
+                    "${aprLabel(loan.apr)} a.a. · faltam ${durationLabel(loan.termMonthsLeft)}"
+                }
                 val due = if (loan.amountDue > 0) "Vence em ${loan.dueDate.shortLabel()}" else "Quitado"
                 if (maxWidth < 250.dp || LocalDensity.current.fontScale > 1.35f) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconTile(icon, accent)
-                        CardText(loan.name, detail)
+                        CardText(loan.displayName, detail)
                         CardText(money(loan.amountDue), due)
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconTile(icon, accent)
-                        Column(Modifier.weight(1f)) { CardText(loan.name, detail) }
+                        Column(Modifier.weight(1f)) { CardText(loan.displayName, detail) }
                         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = 115.dp)) {
                             CardText(compactMoney(loan.amountDue), due)
                         }
@@ -160,8 +175,11 @@ fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             AnimatedProgress(repaid, MaterialTheme.colorScheme.primary, Modifier.fillMaxWidth())
-            Text("${percent(repaid)} pago · faltam ${compactMoney(loan.remaining)}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (installment) "Saldo restante ${compactMoney(loan.remaining)}"
+                else "${percent(repaid)} pago · faltam ${compactMoney(loan.remaining)}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }

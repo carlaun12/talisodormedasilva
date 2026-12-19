@@ -14,7 +14,7 @@ fun clearlyDatabaseBuilder(path: Path): RoomDatabase.Builder<ClearlyDatabase> {
     file.parent?.let { Files.createDirectories(it) }
     return Room.databaseBuilder<ClearlyDatabase>(file.toString())
         .setDriver(BundledSQLiteDriver())
-        .addMigrations(recurringAmountMigrationJvm, paymentMethodMigrationJvm)
+        .addMigrations(recurringAmountMigrationJvm, paymentMethodMigrationJvm, loanInstallmentsMigrationJvm)
 }
 
 fun clearlyDatabase(path: Path): ClearlyDatabase = clearlyDatabaseBuilder(path).build()
@@ -28,3 +28,4 @@ private fun sqlMigration(startVersion: Int, endVersion: Int, statements: List<St
 
 internal val recurringAmountMigrationJvm = sqlMigration(1, 2, recurringAmountMigrationStatements)
 internal val paymentMethodMigrationJvm = sqlMigration(2, 3, paymentMethodMigrationStatements)
+internal val loanInstallmentsMigrationJvm = sqlMigration(3, 4, loanInstallmentsMigrationStatements)

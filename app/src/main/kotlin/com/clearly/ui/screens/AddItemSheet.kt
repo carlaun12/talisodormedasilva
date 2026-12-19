@@ -16,7 +16,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,12 +23,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -40,6 +34,7 @@ import com.clearly.domain.Loan
 import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
+import com.clearly.domain.installmentLoan
 import com.clearly.ui.components.DueDateDigitCount
 import com.clearly.ui.components.DueDateMask
 import com.clearly.ui.components.SegmentedTabs
@@ -51,20 +46,23 @@ import com.clearly.ui.components.parseDateInput
 import com.clearly.ui.theme.ClearlySpacing
 import java.time.LocalDate
 
-private enum class Field(val title: String, val keyboard: KeyboardType) {
-    NAME("Nome", KeyboardType.Text), TYPE("Tipo de empréstimo", KeyboardType.Text),
-    PRINCIPAL("Valor original (R$)", KeyboardType.Decimal), REMAINING("Saldo devedor (R$)", KeyboardType.Decimal),
-    APR("Juros anuais (%)", KeyboardType.Decimal), MONTHLY("Parcela mensal (R$)", KeyboardType.Decimal),
-    TERM("Meses restantes", KeyboardType.Number), NETWORK("Bandeira do cartão", KeyboardType.Text),
+internal enum class Field(val title: String, val keyboard: KeyboardType) {
+    NAME("Nome", KeyboardType.Text),
+    RECEIVED("Valor recebido (R$)", KeyboardType.Decimal),
+    PAYMENT("Valor da parcela (R$)", KeyboardType.Decimal),
+    TOTAL("Quantidade total de parcelas", KeyboardType.Number),
+    PAID("Quantidade de parcelas pagas", KeyboardType.Number),
+    FIRST_DUE("Data do primeiro vencimento", KeyboardType.Number),
+    NETWORK("Bandeira do cartão", KeyboardType.Text),
     LAST4("Quatro últimos dígitos", KeyboardType.Number), BALANCE("Saldo (R$)", KeyboardType.Decimal),
     LIMIT("Limite (R$)", KeyboardType.Decimal), MINIMUM("Pagamento mínimo (R$)", KeyboardType.Decimal),
+    APR("Juros anuais (%)", KeyboardType.Decimal),
     CATEGORY("Categoria", KeyboardType.Text), AMOUNT("Valor (R$)", KeyboardType.Decimal),
     DUE("Próximo vencimento (dd/mm/aaaa)", KeyboardType.Number),
 }
 
-private fun fields(type: SourceType) = when (type) {
-    SourceType.LOAN -> listOf(Field.NAME, Field.TYPE, Field.PRINCIPAL, Field.REMAINING, Field.APR,
-        Field.MONTHLY, Field.TERM, Field.DUE)
+internal fun fields(type: SourceType) = when (type) {
+    SourceType.LOAN -> listOf(Field.RECEIVED, Field.PAYMENT, Field.TOTAL, Field.PAID, Field.FIRST_DUE)
     SourceType.CARD -> listOf(Field.NAME, Field.NETWORK, Field.LAST4, Field.BALANCE, Field.LIMIT,
         Field.MINIMUM, Field.APR, Field.DUE)
     SourceType.RECURRING -> listOf(Field.NAME, Field.CATEGORY, Field.AMOUNT, Field.DUE)
@@ -118,11 +116,9 @@ private fun ItemForm(
         })
     }
     var submitted by rememberSaveable { mutableStateOf(false) }
-    var autopay by rememberSaveable { mutableStateOf(false) }
     var frequency by rememberSaveable { mutableStateOf(recurringToEdit?.frequency ?: Frequency.MONTHLY) }
     var amountMode by rememberSaveable { mutableStateOf(recurringToEdit?.amountMode ?: RecurringAmountMode.FIXED) }
-    val haptics = LocalHapticFeedback.current
-    val form = validate(type, values, autopay, frequency, amountMode, lastPaidDueDate)
+    val form = validate(type, values, frequency, amountMode, lastPaidDueDate)
 
     fields(type).forEach { field ->
         if (field == Field.AMOUNT) {
@@ -141,7 +137,7 @@ private fun ItemForm(
             }
         }
         val message = if (submitted) form.errors[field] else null
-        val isDueDate = field == Field.DUE
+        val isDueDate = field == Field.DUE || field == Field.FIRST_DUE
         val value = values[field.name].orEmpty()
         val label = if (field == Field.AMOUNT) when (amountMode) {
             RecurringAmountMode.FIXED -> field.title
@@ -168,23 +164,13 @@ private fun ItemForm(
             singleLine = true,
         )
     }
-    when (type) {
-        SourceType.LOAN -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Débito automático cadastrado", Modifier.weight(1f))
-            Switch(autopay, {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                autopay = it
-            }, enabled = !saving, modifier = Modifier.semantics { contentDescription = "Débito automático cadastrado" })
-        }
-        SourceType.RECURRING -> {
-            Text("Frequência", style = MaterialTheme.typography.labelLarge)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Frequency.entries.forEach { option ->
-                    FilterChip(frequency == option, { frequency = option }, label = { Text(option.label) }, enabled = !saving)
-                }
+    if (type == SourceType.RECURRING) {
+        Text("Frequência", style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Frequency.entries.forEach { option ->
+                FilterChip(frequency == option, { frequency = option }, label = { Text(option.label) }, enabled = !saving)
             }
         }
-        SourceType.CARD -> Unit
     }
     if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
     Button(
@@ -205,66 +191,113 @@ private fun ItemForm(
 
 private data class ValidatedForm(val errors: Map<Field, String>, val source: FinancialSource?)
 
-private fun validate(
-    type: SourceType,
-    values: Map<String, String>,
-    autopay: Boolean,
-    frequency: Frequency,
-    amountMode: RecurringAmountMode,
-    lastPaidDueDate: LocalDate?,
-): ValidatedForm {
-    val errors = mutableMapOf<Field, String>()
+internal data class LoanFormValidation(val errors: Map<Field, String>, val loan: Loan?)
+
+private class FormValidator(private val values: Map<String, String>) {
+    val errors = linkedMapOf<Field, String>()
+
     fun text(field: Field): String = values[field.name].orEmpty().trim()
+
     fun required(field: Field): String = text(field).also {
         if (it.isBlank()) errors[field] = "Campo obrigatório"
     }
+
     fun cents(field: Field, allowZero: Boolean = false): Long {
         val value = parseBrlCents(text(field))
         if (value == null || (!allowZero && value == 0L)) {
             errors[field] = if (allowZero) "Informe um valor igual ou maior que zero, com até duas casas decimais."
-                else "Informe um valor positivo com até duas casas decimais."
+            else "Informe um valor positivo com até duas casas decimais."
         }
         return value ?: 0
     }
+
+    fun positiveCents(field: Field): Long {
+        val value = parseBrlCents(text(field))
+        if (value == null || value <= 0) {
+            errors[field] = "Informe um valor positivo com até duas casas decimais."
+        }
+        return value?.takeIf { it > 0 } ?: 0
+    }
+
+    fun integer(field: Field, range: IntRange, message: String): Int? {
+        val raw = text(field)
+        if (raw.isBlank()) {
+            errors[field] = "Campo obrigatório"
+            return null
+        }
+        val value = raw.toIntOrNull()
+        if (value == null || value !in range) errors[field] = message
+        return value?.takeIf { it in range }
+    }
+
+    fun date(field: Field, rejectThrough: LocalDate? = null): LocalDate {
+        val parsed = parseDateInput(text(field))
+        when {
+            parsed == null -> errors[field] = "Informe uma data válida, como 15/01/2027."
+            rejectThrough != null && parsed <= rejectThrough ->
+                errors[field] = "Informe uma data após o último vencimento pago (${rejectThrough.fullLabel()})."
+        }
+        return parsed ?: LocalDate.of(2000, 1, 1)
+    }
+
     fun apr(): Double = text(Field.APR).replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..100.0 } ?: run {
         errors[Field.APR] = "Informe uma taxa anual entre 0 e 100."
         0.0
     }
+}
 
-    val name = required(Field.NAME)
-    val date = parseDateInput(text(Field.DUE))
-    if (date == null) errors[Field.DUE] = "Informe uma data válida, como 15/01/2027."
-    else if (lastPaidDueDate != null && date <= lastPaidDueDate) {
-        errors[Field.DUE] = "Informe uma data após o último vencimento pago (${lastPaidDueDate.fullLabel()})."
+internal fun validateLoanForm(values: Map<String, String>): LoanFormValidation {
+    val validator = FormValidator(values)
+    val received = validator.positiveCents(Field.RECEIVED)
+    val payment = validator.positiveCents(Field.PAYMENT)
+    val total = validator.integer(Field.TOTAL, 1..1200, "Informe a quantidade total de parcelas (de 1 a 1.200).")
+    val paid = validator.integer(
+        Field.PAID,
+        0..(total ?: 1200),
+        if (total != null) "Informe a quantidade de parcelas pagas (de 0 a $total)."
+        else "Informe a quantidade de parcelas pagas.",
+    )
+    val firstDueDate = validator.date(Field.FIRST_DUE)
+    val loan = if (validator.errors.isEmpty()) {
+        installmentLoan(received, payment, requireNotNull(total), requireNotNull(paid), firstDueDate)
+    } else null
+    return LoanFormValidation(validator.errors, loan)
+}
+
+private fun validate(
+    type: SourceType,
+    values: Map<String, String>,
+    frequency: Frequency,
+    amountMode: RecurringAmountMode,
+    lastPaidDueDate: LocalDate?,
+): ValidatedForm {
+    if (type == SourceType.LOAN) {
+        val result = validateLoanForm(values)
+        return ValidatedForm(result.errors, result.loan)
     }
-    val due = date ?: LocalDate.of(2000, 1, 1)
-    val source = when (type) {
-        SourceType.LOAN -> {
-            val loanType = required(Field.TYPE)
-            val principal = cents(Field.PRINCIPAL)
-            val remaining = cents(Field.REMAINING, allowZero = true)
-            if (remaining > principal && Field.PRINCIPAL !in errors) errors[Field.REMAINING] = "O saldo não pode exceder o valor original."
-            val payment = cents(Field.MONTHLY)
-            val term = text(Field.TERM).toIntOrNull()?.takeIf { it in 0..1200 }
-            if (term == null || (term == 0 && remaining > 0)) errors[Field.TERM] = "Informe quantos meses faltam (de 1 a 1.200)."
-            Loan(name = name, type = loanType, principal = principal, remaining = remaining, apr = apr(),
-                monthlyPayment = payment, dueDay = due.dayOfMonth, termMonthsLeft = term ?: 0,
-                autopay = autopay, dueDate = due)
-        }
+    val validator = FormValidator(values)
+    val source: FinancialSource? = when (type) {
         SourceType.CARD -> {
-            val network = required(Field.NETWORK)
-            val last4 = text(Field.LAST4)
-            if (!last4.matches(Regex("[0-9]{4}"))) errors[Field.LAST4] = "Informe exatamente quatro dígitos."
-            CreditCard(name = name, network = network, last4 = last4, balance = cents(Field.BALANCE, allowZero = true),
-                limit = cents(Field.LIMIT), minPayment = cents(Field.MINIMUM), dueDate = due, apr = apr())
+            val name = validator.required(Field.NAME)
+            val due = validator.date(Field.DUE)
+            val network = validator.required(Field.NETWORK)
+            val last4 = validator.text(Field.LAST4)
+            if (!last4.matches(Regex("[0-9]{4}"))) validator.errors[Field.LAST4] = "Informe exatamente quatro dígitos."
+            CreditCard(name = name, network = network, last4 = last4,
+                balance = validator.cents(Field.BALANCE, allowZero = true),
+                limit = validator.cents(Field.LIMIT), minPayment = validator.cents(Field.MINIMUM),
+                dueDate = due, apr = validator.apr())
         }
         SourceType.RECURRING -> {
-            val amount = if (amountMode == RecurringAmountMode.AUTOMATIC && text(Field.AMOUNT).isBlank()) {
+            val name = validator.required(Field.NAME)
+            val due = validator.date(Field.DUE, lastPaidDueDate)
+            val amount = if (amountMode == RecurringAmountMode.AUTOMATIC && validator.text(Field.AMOUNT).isBlank()) {
                 0L
-            } else cents(Field.AMOUNT)
-            RecurringExpense(name = name, category = required(Field.CATEGORY), amount = amount,
+            } else validator.cents(Field.AMOUNT)
+            RecurringExpense(name = name, category = validator.required(Field.CATEGORY), amount = amount,
                 frequency = frequency, nextDueDate = due, active = true, amountMode = amountMode)
         }
+        SourceType.LOAN -> null // Tratado acima pelo validador de parcelamentos.
     }
-    return ValidatedForm(errors, source.takeIf { errors.isEmpty() })
+    return ValidatedForm(validator.errors, source?.takeIf { validator.errors.isEmpty() })
 }

@@ -23,11 +23,16 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence, Union
 
 APP_ID = "com.clearly"
 REMOTE_DB = "databases/clearly.db"
-SCHEMA_RELATIVE = Path("app/schemas/com.clearly.data.ClearlyDatabase/3.json")
+SCHEMA_DIRECTORY = Path("app/schemas/com.clearly.data.ClearlyDatabase")
+LATEST_SCHEMA_VERSION = 4
+LEGACY_SCHEMA_VERSION = 3
+SUPPORTED_SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+LOANS_TABLE = "loans"
+INSTALLMENTS_COLUMN = "totalInstallments"
 DEFAULT_INTERVAL_SECONDS = 30
 ADB_TIMEOUT_SECONDS = 60
 APP_CLOSE_TIMEOUT_SECONDS = 120
@@ -72,8 +77,35 @@ class Baseline:
     linux_hash: str
 
 
-def load_schema(path: Optional[Path] = None) -> Schema:
-    schema_path = path or Path(__file__).resolve().parents[1] / SCHEMA_RELATIVE
+class SchemaCatalog:
+    """Carrega sob demanda os schemas Room suportados."""
+
+    def __init__(self, schemas: Optional[Mapping[int, Schema]] = None) -> None:
+        self._schemas = dict(schemas or {})
+
+    def for_version(self, version: int) -> Schema:
+        if version not in SUPPORTED_SCHEMA_VERSIONS:
+            raise SyncError(
+                f"versão de banco {version} não suportada; "
+                "abra ambos os apps atualizados antes de sincronizar",
+                fatal=True,
+            )
+        if version not in self._schemas:
+            self._schemas[version] = load_schema(version=version)
+        return self._schemas[version]
+
+
+def load_schema(path: Optional[Path] = None, version: Optional[int] = None) -> Schema:
+    if path is None:
+        expected_version = LATEST_SCHEMA_VERSION if version is None else version
+        schema_path = (
+            Path(__file__).resolve().parents[1]
+            / SCHEMA_DIRECTORY
+            / f"{expected_version}.json"
+        )
+    else:
+        expected_version = version
+        schema_path = Path(path)
     try:
         payload = json.loads(schema_path.read_text(encoding="utf-8"))
         database = payload["database"]
@@ -87,11 +119,22 @@ def load_schema(path: Optional[Path] = None) -> Schema:
         )
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise SyncError(f"não foi possível ler o schema Room em {schema_path}: {exc}", fatal=True) from exc
-    if database.get("version") != 3:
-        raise SyncError("o schema Room esperado é a versão 3", fatal=True)
+    actual_version = int(database["version"])
+    if expected_version is not None and actual_version != expected_version:
+        raise SyncError(
+            f"o schema Room esperado é a versão {expected_version}, "
+            f"mas {schema_path} contém a versão {actual_version}",
+            fatal=True,
+        )
     if not tables:
         raise SyncError("o schema Room não contém tabelas", fatal=True)
-    return Schema(int(database["version"]), str(database["identityHash"]), tables)
+    return Schema(actual_version, str(database["identityHash"]), tables)
+
+
+def as_schema_catalog(schema: Union[Schema, SchemaCatalog]) -> SchemaCatalog:
+    if isinstance(schema, SchemaCatalog):
+        return schema
+    return SchemaCatalog({schema.version: schema})
 
 
 def quote_ident(name: str) -> str:
@@ -126,8 +169,46 @@ def _canonical_row(row: Sequence[object]) -> bytes:
     return b"".join(parts)
 
 
-def logical_hash(conn: sqlite3.Connection, schema: Schema, database: str = "main") -> str:
+def _loans_table(schema: Schema) -> Optional[TableSchema]:
+    return next((table for table in schema.tables if table.name == LOANS_TABLE), None)
+
+
+def has_installments(conn: sqlite3.Connection, schema: Schema, database: str = "main") -> bool:
+    """Indica se alguma linha v4 preencheu ``loans.totalInstallments``."""
+    loans = _loans_table(schema)
+    if loans is None or INSTALLMENTS_COLUMN not in loans.columns:
+        return False
+    source = f'{quote_ident(database)}.{quote_ident(LOANS_TABLE)}'
+    try:
+        row = conn.execute(
+            f"SELECT 1 FROM {source} "
+            f"WHERE {quote_ident(INSTALLMENTS_COLUMN)} IS NOT NULL LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error as exc:
+        raise SyncError(f"falha ao ler a tabela {LOANS_TABLE}: {exc}", fatal=True) from exc
+    return row is not None
+
+
+def hash_schema(
+    conn: sqlite3.Connection,
+    schema: Schema,
+    database: str = "main",
+    legacy_schema: Optional[Schema] = None,
+) -> Schema:
+    """Mantém o hash v3 enquanto nenhuma parcela v4 estiver preenchida."""
+    if schema.version > LEGACY_SCHEMA_VERSION and not has_installments(conn, schema, database):
+        return legacy_schema or load_schema(version=LEGACY_SCHEMA_VERSION)
+    return schema
+
+
+def logical_hash(
+    conn: sqlite3.Connection,
+    schema: Schema,
+    database: str = "main",
+    legacy_schema: Optional[Schema] = None,
+) -> str:
     """Hash lógico das linhas ordenadas de todas as tabelas de dados."""
+    schema = hash_schema(conn, schema, database, legacy_schema)
     digest = hashlib.sha256()
     digest.update(b"clearly-sync-v1\n")
     digest.update(f"schema={schema.version}\n".encode("ascii"))
@@ -207,7 +288,22 @@ def validate_database(conn: sqlite3.Connection, schema: Schema) -> None:
         raise SyncError(f"banco inválido: {exc}", fatal=True) from exc
 
 
-def inspect_database(path: Path, schema: Schema) -> DatabaseInfo:
+def read_user_version(path: Path) -> int:
+    conn = open_readonly(path)
+    try:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        return int(row[0]) if row is not None else 0
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        raise SyncError(f"banco inválido: {exc}", fatal=True) from exc
+    finally:
+        conn.close()
+
+
+def inspect_database(
+    path: Path,
+    schema: Schema,
+    legacy_schema: Optional[Schema] = None,
+) -> DatabaseInfo:
     conn = open_readonly(path)
     try:
         try:
@@ -215,7 +311,10 @@ def inspect_database(path: Path, schema: Schema) -> DatabaseInfo:
             # contagem enxerguem o mesmo estado, mesmo com escritores concorrentes.
             conn.execute("BEGIN")
             validate_database(conn, schema)
-            return DatabaseInfo(logical_hash(conn, schema), is_empty(conn, schema))
+            return DatabaseInfo(
+                logical_hash(conn, schema, legacy_schema=legacy_schema),
+                is_empty(conn, schema),
+            )
         except sqlite3.Error as exc:
             raise SyncError(f"banco inválido: {exc}", fatal=True) from exc
     finally:
@@ -385,24 +484,37 @@ class InstanceLock:
                 self.fd = None
 
 
-def load_baseline(path: Path, serial: str, schema: Schema) -> Optional[Baseline]:
+def load_baseline(
+    path: Path,
+    serial: str,
+    schema: Schema,
+    legacy_schema: Optional[Schema] = None,
+) -> Optional[Baseline]:
     if not Path(path).exists():
         return None
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise SyncError(f"baseline inválido: {exc}", fatal=True) from exc
-    if (
-        data.get("serial") != serial
-        or data.get("schema_version") != schema.version
-        or data.get("identity_hash") != schema.identity_hash
-    ):
+    if data.get("serial") != serial:
+        raise SyncError("baseline incompatível com o dispositivo", fatal=True)
+    version = data.get("schema_version")
+    identity = data.get("identity_hash")
+    if version == schema.version:
+        if identity != schema.identity_hash:
+            raise SyncError("baseline incompatível com o schema atual", fatal=True)
+    elif legacy_schema is not None and version == legacy_schema.version:
+        # O baseline v3 só é aceito com o hash oficial v3 e o mesmo serial,
+        # permitindo que os apps migrem o banco local para o schema 4.
+        if identity != legacy_schema.identity_hash:
+            raise SyncError("baseline v3 com hash de identidade não oficial", fatal=True)
+    else:
         raise SyncError("baseline incompatível com o dispositivo ou schema", fatal=True)
     android_hash = data.get("android_hash")
     linux_hash = data.get("linux_hash")
     if not isinstance(android_hash, str) or not isinstance(linux_hash, str):
         raise SyncError("baseline inválido: hashes ausentes", fatal=True)
-    return Baseline(serial, schema.version, schema.identity_hash, android_hash, linux_hash)
+    return Baseline(serial, int(version), str(identity), android_hash, linux_hash)
 
 
 def baseline_matches(baseline: Optional[Baseline], android_hash: str, linux_hash: str) -> bool:
@@ -631,6 +743,7 @@ def apply_snapshot_to_local(
     expected_new_hash: str,
     schema: Schema,
     busy_timeout_ms: int = 5000,
+    legacy_schema: Optional[Schema] = None,
 ) -> None:
     """Aplica o snapshot no banco local dentro de BEGIN IMMEDIATE."""
     conn = open_readwrite(local_path, busy_timeout_ms)
@@ -643,9 +756,9 @@ def apply_snapshot_to_local(
         except sqlite3.OperationalError as exc:
             raise SyncError(f"banco local ocupado; tente novamente: {exc}", fatal=False) from exc
         try:
-            if logical_hash(conn, schema, "main") != expected_old_hash:
+            if logical_hash(conn, schema, "main", legacy_schema) != expected_old_hash:
                 raise SyncError("o banco local mudou durante a sincronização", fatal=True)
-            if logical_hash(conn, schema, "src") != expected_new_hash:
+            if logical_hash(conn, schema, "src", legacy_schema) != expected_new_hash:
                 raise SyncError("o snapshot Android mudou durante a sincronização", fatal=True)
             for table in schema.tables:
                 columns = ", ".join(quote_ident(column) for column in table.columns)
@@ -654,7 +767,7 @@ def apply_snapshot_to_local(
                 conn.execute(
                     f"INSERT INTO main.{name} ({columns}) SELECT {columns} FROM src.{name}"
                 )
-            if logical_hash(conn, schema, "main") != expected_new_hash:
+            if logical_hash(conn, schema, "main", legacy_schema) != expected_new_hash:
                 raise SyncError("o resultado local não confere; desfazendo", fatal=True)
             conn.execute("COMMIT")
         except BaseException:
@@ -691,16 +804,26 @@ def wait_for_app_closed(
         sleep(2)
 
 
+def _divergent_versions_error(android_version: int, local_version: int) -> SyncError:
+    return SyncError(
+        f"versões divergentes: Android schema {android_version}, "
+        f"Linux schema {local_version}; abra ambos os apps atualizados antes de "
+        "sincronizar. Nada foi alterado.",
+        fatal=True,
+    )
+
+
 def sync_once(
     serial: str,
     device: AdbDevice,
-    schema: Schema,
+    schema: Union[Schema, SchemaCatalog],
     state_root: Optional[Path] = None,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = lambda message: None,
     app_close_timeout: int = APP_CLOSE_TIMEOUT_SECONDS,
 ) -> str:
     """Executa uma rodada de sincronização e devolve o resultado."""
+    catalog = as_schema_catalog(schema)
     paths = StatePaths(serial, state_root)
     paths.ensure()
     with InstanceLock(paths.lock):
@@ -708,18 +831,23 @@ def sync_once(
         android_bytes = device.pull_snapshot()
         android_snapshot = paths.write_temp(android_bytes, "android")
         try:
-            android_info = inspect_database(android_snapshot, schema)
-            baseline = load_baseline(paths.baseline, serial, schema)
+            android_version = read_user_version(android_snapshot)
+            try:
+                android_schema = catalog.for_version(android_version)
+            except SyncError as exc:
+                raise SyncError(f"Android: {exc}", fatal=True) from exc
+            legacy_schema = catalog.for_version(LEGACY_SCHEMA_VERSION)
+            android_info = inspect_database(android_snapshot, android_schema, legacy_schema)
 
             if not paths.local_db.exists():
                 log("Banco local ausente; importando do Android.")
                 install_local(paths, android_snapshot)
-                local_info = inspect_database(paths.local_db, schema)
+                local_info = inspect_database(paths.local_db, android_schema, legacy_schema)
                 if local_info.logical_hash != android_info.logical_hash:
                     raise SyncError("a importação inicial não conferiu", fatal=True)
                 save_baseline(
                     paths.baseline,
-                    schema,
+                    android_schema,
                     serial,
                     android_info.logical_hash,
                     android_info.logical_hash,
@@ -727,10 +855,25 @@ def sync_once(
                 log("Importação inicial concluída.")
                 return "importado"
 
-            local_info = inspect_database(paths.local_db, schema)
+            local_version = read_user_version(paths.local_db)
+            try:
+                local_schema = catalog.for_version(local_version)
+            except SyncError as exc:
+                raise SyncError(f"Linux: {exc}", fatal=True) from exc
+            if local_version != android_version:
+                raise _divergent_versions_error(android_version, local_version)
+            schema = local_schema
+
+            local_info = inspect_database(paths.local_db, schema, legacy_schema)
+            baseline = load_baseline(paths.baseline, serial, schema, legacy_schema)
+
             if local_info.logical_hash == android_info.logical_hash:
-                if baseline_matches(
-                    baseline, android_info.logical_hash, local_info.logical_hash
+                if (
+                    baseline_matches(
+                        baseline, android_info.logical_hash, local_info.logical_hash
+                    )
+                    and baseline is not None
+                    and baseline.schema_version == schema.version
                 ):
                     log("Bancos iguais.")
                 else:
@@ -772,6 +915,13 @@ def sync_once(
                         "recusando propagar um banco Android vazio sobre o banco local populado",
                         fatal=True,
                     )
+            elif local_info.empty and not android_info.empty:
+                raise SyncError(
+                    "recusando propagar um banco local vazio sobre o Android populado",
+                    fatal=True,
+                )
+
+            if android_changed:
                 log("Somente o Android mudou; atualizando o banco local.")
                 previous = paths.backup_path("local")
                 backup_database(paths.local_db, previous)
@@ -781,8 +931,9 @@ def sync_once(
                     local_info.logical_hash,
                     android_info.logical_hash,
                     schema,
+                    legacy_schema=legacy_schema,
                 )
-                local_after = inspect_database(paths.local_db, schema)
+                local_after = inspect_database(paths.local_db, schema, legacy_schema)
                 if local_after.logical_hash != android_info.logical_hash:
                     raise SyncError(
                         "o banco local divergiu após a atualização; "
@@ -809,13 +960,17 @@ def sync_once(
             write_bytes_private(paths.backup_path("android"), android_bytes)
             local_snapshot = paths.create_snapshot(paths.local_db, "local")
             try:
-                local_snapshot_info = inspect_database(local_snapshot, schema)
+                local_snapshot_info = inspect_database(
+                    local_snapshot, schema, legacy_schema
+                )
                 if local_snapshot_info.logical_hash != local_info.logical_hash:
                     raise SyncError("o snapshot local não conferiu", fatal=True)
                 device.apply_snapshots(
                     android_bytes,
                     local_snapshot.read_bytes(),
-                    lambda old_name, new_name: build_android_apply_sql(schema, old_name, new_name),
+                    lambda old_name, new_name: build_android_apply_sql(
+                        schema, old_name, new_name
+                    ),
                 )
             finally:
                 remove_database_files(local_snapshot)
@@ -824,7 +979,7 @@ def sync_once(
             result_bytes = device.pull_snapshot()
             result_snapshot = paths.write_temp(result_bytes, "result")
             try:
-                result_info = inspect_database(result_snapshot, schema)
+                result_info = inspect_database(result_snapshot, schema, legacy_schema)
             finally:
                 remove_database_files(result_snapshot)
             if result_info.logical_hash != local_info.logical_hash:
@@ -875,12 +1030,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
-    try:
-        schema = load_schema()
-    except SyncError as exc:
-        print(f"erro: {exc}", file=sys.stderr)
-        return 2
-
+    catalog = SchemaCatalog()
     adb = Adb()
 
     def run_once() -> str:
@@ -889,7 +1039,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return sync_once(
             args.serial,
             device,
-            schema,
+            catalog,
             log=lambda message: print(message, file=sys.stderr),
         )
 

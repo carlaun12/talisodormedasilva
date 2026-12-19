@@ -10,3 +10,8 @@ internal val paymentMethodMigrationStatements = listOf(
     "ALTER TABLE payments ADD COLUMN method TEXT",
     "ALTER TABLE payments ADD COLUMN cardId INTEGER",
 )
+
+// Nullable so loans created before installment tracking remain valid.
+internal val loanInstallmentsMigrationStatements = listOf(
+    "ALTER TABLE loans ADD COLUMN totalInstallments INTEGER",
+)

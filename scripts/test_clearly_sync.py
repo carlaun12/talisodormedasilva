@@ -18,28 +18,36 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import clearly_sync as sync  # noqa: E402
 
 SCHEMA = sync.load_schema()
+SCHEMA_V3 = sync.load_schema(version=3)
 REMOTE_PATTERN = re.compile(r"cache/clearly-sync-[0-9a-f]+\.db")
 
 
-def sample_rows(loan_remaining=900, card_balance=500, recurring_amount=100, payment_amount=50):
+def sample_rows(
+    loan_remaining=900,
+    card_balance=500,
+    recurring_amount=100,
+    payment_amount=50,
+    total_installments=None,
+):
+    loan = {
+        "id": 1,
+        "name": "Empréstimo",
+        "type": "MORTGAGE",
+        "principal": 1000,
+        "remaining": loan_remaining,
+        "apr": 0.05,
+        "monthlyPayment": 100,
+        "dueDay": 10,
+        "termMonthsLeft": 9,
+        "autopay": 0,
+        "dueDate": 20000,
+        "muted": 0,
+        "trackedSince": None,
+    }
+    if total_installments is not None:
+        loan["totalInstallments"] = total_installments
     return {
-        "loans": [
-            {
-                "id": 1,
-                "name": "Empréstimo",
-                "type": "MORTGAGE",
-                "principal": 1000,
-                "remaining": loan_remaining,
-                "apr": 0.05,
-                "monthlyPayment": 100,
-                "dueDay": 10,
-                "termMonthsLeft": 9,
-                "autopay": 0,
-                "dueDate": 20000,
-                "muted": 0,
-                "trackedSince": None,
-            }
-        ],
+        "loans": [loan],
         "cards": [
             {
                 "id": 1,
@@ -92,14 +100,22 @@ def table_schema(name):
     return next(table for table in SCHEMA.tables if table.name == name)
 
 
-def make_db(path, rows=None, user_version=None, identity=None, table_overrides=None):
+def make_db(
+    path,
+    rows=None,
+    user_version=None,
+    identity=None,
+    table_overrides=None,
+    schema=None,
+):
+    schema = schema or SCHEMA
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.unlink()
     conn = sqlite3.connect(str(path))
     try:
-        for table in SCHEMA.tables:
+        for table in schema.tables:
             if table_overrides and table.name in table_overrides:
                 create_sql = table_overrides[table.name]
             else:
@@ -111,9 +127,9 @@ def make_db(path, rows=None, user_version=None, identity=None, table_overrides=N
         )
         conn.execute(
             "INSERT OR REPLACE INTO room_master_table (id, identity_hash) VALUES (42, ?)",
-            (identity or SCHEMA.identity_hash,),
+            (identity or schema.identity_hash,),
         )
-        conn.execute(f"PRAGMA user_version = {SCHEMA.version if user_version is None else user_version}")
+        conn.execute(f"PRAGMA user_version = {schema.version if user_version is None else user_version}")
         for table_name, table_rows in (rows or {}).items():
             for row in table_rows:
                 columns = list(row)
@@ -146,8 +162,16 @@ def update_db(path, sql, parameters=()):
         conn.close()
 
 
-def db_info(path):
-    return sync.inspect_database(Path(path), SCHEMA)
+def db_info(path, schema=None):
+    return sync.inspect_database(Path(path), schema or SCHEMA, SCHEMA_V3)
+
+
+def loan_total_installments(path):
+    conn = sqlite3.connect(str(path))
+    try:
+        return conn.execute("SELECT totalInstallments FROM loans WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
 
 
 class FakeAndroid:
@@ -667,6 +691,93 @@ class SyncFlowTest(TempDirTest):
             conn.close()
         self.assertEqual(remaining, 650)
         self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+
+    def test_syncs_total_installments_both_directions(self):
+        make_db(self.android, sample_rows(total_installments=12))
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(12, loan_total_installments(self.paths.local_db))
+
+        make_db(self.android, sample_rows(total_installments=24))
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(24, loan_total_installments(self.paths.local_db))
+
+        make_db(self.paths.local_db, sample_rows(total_installments=36), schema=SCHEMA)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "linux-para-android")
+        self.assertEqual(36, loan_total_installments(self.android))
+
+    def test_upgrade_from_v3_keeps_compatibility_and_accepts_v3_baseline(self):
+        make_db(self.android, sample_rows(), schema=SCHEMA_V3)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(3, sync.read_user_version(self.paths.local_db))
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA_V3)
+        self.assertEqual(baseline.schema_version, 3)
+        v3_hash = db_info(self.paths.local_db, SCHEMA_V3).logical_hash
+
+        make_db(self.android, sample_rows(), schema=SCHEMA)
+        make_db(self.paths.local_db, sample_rows(), schema=SCHEMA)
+        self.assertEqual(v3_hash, db_info(self.android).logical_hash)
+        self.assertEqual(v3_hash, db_info(self.paths.local_db).logical_hash)
+
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.schema_version, 4)
+        self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
+
+        make_db(self.android, sample_rows(total_installments=10))
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(10, loan_total_installments(self.paths.local_db))
+
+    def test_syncs_v3_databases_without_upgrading_them(self):
+        make_db(self.android, sample_rows(loan_remaining=800), schema=SCHEMA_V3)
+        make_db(self.paths.local_db, sample_rows(loan_remaining=800), schema=SCHEMA_V3)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        self.assertEqual(3, sync.read_user_version(self.paths.local_db))
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA_V3)
+        self.assertEqual(baseline.schema_version, 3)
+
+        make_db(self.android, sample_rows(loan_remaining=700), schema=SCHEMA_V3)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(3, sync.read_user_version(self.paths.local_db))
+        self.assertEqual(db_info(self.android, SCHEMA_V3).logical_hash,
+            db_info(self.paths.local_db, SCHEMA_V3).logical_hash)
+
+    def test_divergent_versions_fail_without_writing_or_migrating(self):
+        make_db(self.android, sample_rows(), schema=SCHEMA_V3)
+        self.run_sync()
+        baseline_before = self.paths.baseline.read_bytes()
+
+        make_db(self.android, sample_rows(), schema=SCHEMA)
+        android_before = self.android.read_bytes()
+        local_before = self.paths.local_db.read_bytes()
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertIn("abra ambos os apps atualizados", str(caught.exception))
+        self.assertEqual(local_before, self.paths.local_db.read_bytes())
+        self.assertEqual(android_before, self.android.read_bytes())
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+        self.assertEqual(list(self.paths.backups.iterdir()), [])
+
+        make_db(self.android, sample_rows(), schema=SCHEMA_V3)
+        make_db(self.paths.local_db, sample_rows(), schema=SCHEMA)
+        android_before = self.android.read_bytes()
+        local_before = self.paths.local_db.read_bytes()
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertIn("abra ambos os apps atualizados", str(caught.exception))
+        self.assertEqual(local_before, self.paths.local_db.read_bytes())
+        self.assertEqual(android_before, self.android.read_bytes())
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+        self.assertEqual(list(self.paths.backups.iterdir()), [])
 
     def test_instance_lock_blocks_second_execution(self):
         with sync.InstanceLock(self.paths.lock):

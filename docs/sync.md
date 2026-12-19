@@ -58,10 +58,18 @@ para que validação, hash e contagem enxerguem um estado consistente, mesmo com
 escritores concorrentes, e confere:
 
 - `PRAGMA quick_check` igual a `ok`;
-- `PRAGMA user_version` igual a 3;
-- `room_master_table` com o `identityHash` do schema Room versão 3 do app;
+- `PRAGMA user_version` igual a 3 ou 4;
+- `room_master_table` com o `identityHash` do schema Room correspondente ao app
+  (versão 3 ou 4);
 - colunas de `loans`, `cards`, `recurring`, `payments` e `setup` conforme
-  `app/schemas/com.clearly.data.ClearlyDatabase/3.json`.
+  `app/schemas/com.clearly.data.ClearlyDatabase/3.json` ou `4.json`.
+
+A versão 4 acrescenta apenas a coluna anulável `loans.totalInstallments`;
+empréstimos antigos permanecem válidos com `NULL` e mantêm o comportamento
+legado. Bancos v3 continuam aceitos. Enquanto nenhum empréstimo tiver
+`totalInstallments` preenchido, um banco v4 usa o hash lógico v3 para permitir
+a atualização dos dois apps sem conflito; um baseline v3 é aceito após o
+upgrade e passa a ser gravado como v4.
 
 O hash lógico é calculado com SHA-256 sobre as linhas ordenadas dessas cinco
 tabelas, incluindo os nomes das tabelas, colunas e valores com distinção de tipo
@@ -100,6 +108,9 @@ registros em `loans`, `cards`, `recurring` e `payments`.
   Depois da aplicação, o script faz um novo snapshot, valida e compara o hash
   com o banco local. Só então o baseline é avançado.
 - **Ambos mudaram:** para e avisa, sem sobrescrever.
+- **Versões diferentes entre Android e Linux:** para sem gravar no banco nem no
+  baseline e orienta abrir ambos os apps atualizados. O script não migra
+  automaticamente o banco local.
 - **Banco vazio sobre banco populado:** em qualquer direção, a propagação é
   recusada quando o snapshot de origem não tem registros nas tabelas
   financeiras (ignorando `setup`) e o destino possui dados.
@@ -117,5 +128,6 @@ Cobrem descoberta USB/mDNS e conferência de serial, validação de schema e
 `quick_check`, hash lógico, ida e volta, conflitos, recusa de banco vazio,
 rollback, concorrência de transação e lock de instância, além de limpeza de
 temporários e sidecars WAL, `setup` ignorado no vazio, visão consistente na
-inspeção, edição concorrente pós-commit sem restauração e baseline já correto
-sem regravação.
+inspeção, edição concorrente pós-commit sem restauração, baseline já correto
+sem regravação, sincronização de `totalInstallments`, transição v3/v4 com
+baseline v3 e divergência de versões sem gravação.

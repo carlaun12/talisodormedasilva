@@ -82,7 +82,7 @@ class GetUpcomingPayments @Inject constructor() {
             val remaining = loan.remaining - loan.principalPaid()
             loan.copy(remaining = remaining, dueDate = YearMonth.from(loan.dueDate).plusMonths(1).onDay(loan.dueDay))
                 .takeIf { remaining > 0 }
-        }.map { UpcomingPayment(it.key, it.name, it.amountDue, it.dueDate) }
+        }.map { UpcomingPayment(it.key, it.displayName, it.amountDue, it.dueDate) }
         is CreditCard -> sequenceOf(UpcomingPayment(source.key, source.name, source.amountDue, source.dueDate))
         is RecurringExpense -> {
             val estimate = source.estimateAmount(payments)
@@ -133,7 +133,11 @@ class ComputePayoffDate @Inject constructor() {
         val estimates = debts.map { debt ->
             val first = maxOf(today, debt.dueDate)
             when (debt) {
-                is Loan -> invoke(debt.remaining, debt.apr, debt.monthlyPayment, 0, first)
+                is Loan -> if (debt.totalInstallments != null) {
+                    installmentEstimate(debt, today)
+                } else {
+                    invoke(debt.remaining, debt.apr, debt.monthlyPayment, 0, first)
+                }
                 is CreditCard -> invoke(debt.balance, debt.apr, debt.minPayment, 0, first)
                 is RecurringExpense -> error("Recurring expenses are excluded from debt")
             } ?: return null
@@ -141,5 +145,13 @@ class ComputePayoffDate @Inject constructor() {
         val last = estimates.maxOfOrNull(PayoffEstimate::date) ?: today
         val months = ChronoUnit.MONTHS.between(today, last).toInt()
         return PayoffEstimate(last, if (estimates.isEmpty()) 0 else months + 1)
+    }
+
+    private fun installmentEstimate(loan: Loan, today: LocalDate): PayoffEstimate {
+        val months = loan.termMonthsLeft.coerceAtLeast(0)
+        val lastDue = YearMonth.from(loan.dueDate)
+            .plusMonths((months - 1).toLong())
+            .onDay(loan.dueDay)
+        return PayoffEstimate(maxOf(today, lastDue), months)
     }
 }

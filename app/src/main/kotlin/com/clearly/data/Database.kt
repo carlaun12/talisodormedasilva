@@ -27,13 +27,15 @@ data class LoanEntity(
     val principal: Long, val remaining: Long, val apr: Double, val monthlyPayment: Long,
     val dueDay: Int, val termMonthsLeft: Int, val autopay: Boolean,
     val dueDate: LocalDate, val muted: Boolean, val trackedSince: LocalDate?,
+    val totalInstallments: Int? = null,
 ) {
     constructor(loan: Loan) : this(
         loan.id, loan.name, loan.type, loan.principal, loan.remaining, loan.apr,
         loan.monthlyPayment, loan.dueDay, loan.termMonthsLeft, loan.autopay, loan.dueDate, loan.muted, loan.trackedSince,
+        loan.totalInstallments,
     )
     fun toModel() = Loan(id, name, type, principal, remaining, apr, monthlyPayment, dueDay,
-        termMonthsLeft, autopay, dueDate, muted, trackedSince)
+        termMonthsLeft, autopay, dueDate, muted, trackedSince, totalInstallments)
 }
 
 @Entity(tableName = "cards")
@@ -135,4 +137,4 @@ abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
 
-internal const val ClearlySchemaVersion = 3
+internal const val ClearlySchemaVersion = 4
