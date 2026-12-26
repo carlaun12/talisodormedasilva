@@ -39,7 +39,7 @@ fun Payment.methodLabel(cards: List<CreditCard>): String? {
     val method = method ?: return null
     if (method != PaymentMethod.CREDIT_CARD) return method.label
     val card = cards.find { it.id == cardId } ?: return method.label
-    return "${method.label} · ${card.name} •••• ${card.last4}"
+    return "${method.label} · ${card.nameWithIdentifier()}"
 }
 
 internal fun parseBrlCents(input: String): Long? {

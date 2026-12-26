@@ -28,18 +28,22 @@ from typing import Callable, Mapping, Optional, Sequence, Union
 APP_ID = "com.clearly"
 REMOTE_DB = "databases/clearly.db"
 SCHEMA_DIRECTORY = Path("app/schemas/com.clearly.data.ClearlyDatabase")
-LATEST_SCHEMA_VERSION = 5
+LATEST_SCHEMA_VERSION = 6
+BANK_SCHEMA_VERSION = 5
 INSTALLMENTS_SCHEMA_VERSION = 4
 LEGACY_SCHEMA_VERSION = 3
 SUPPORTED_SCHEMA_VERSIONS = (
     LEGACY_SCHEMA_VERSION,
     INSTALLMENTS_SCHEMA_VERSION,
+    BANK_SCHEMA_VERSION,
     LATEST_SCHEMA_VERSION,
 )
 LOANS_TABLE = "loans"
 CARDS_TABLE = "cards"
 INSTALLMENTS_COLUMN = "totalInstallments"
 BANK_COLUMN = "bank"
+CLOSING_DAY_COLUMN = "closingDay"
+INVOICES_COLUMN = "invoices"
 DEFAULT_INTERVAL_SECONDS = 30
 ADB_TIMEOUT_SECONDS = 60
 APP_CLOSE_TIMEOUT_SECONDS = 120
@@ -212,6 +216,14 @@ def has_banks(conn: sqlite3.Connection, schema: Schema, database: str = "main") 
     )
 
 
+def has_card_billing(conn: sqlite3.Connection, schema: Schema, database: str = "main") -> bool:
+    """Indica se alguma linha v6 preencheu ``closingDay`` ou ``invoices`` em cartões."""
+    return (
+        _table_has_non_null(conn, schema, CARDS_TABLE, CLOSING_DAY_COLUMN, database)
+        or _table_has_non_null(conn, schema, CARDS_TABLE, INVOICES_COLUMN, database)
+    )
+
+
 def _schema_for_version(
     version: int,
     legacy_schema: Optional[Schema] = None,
@@ -233,11 +245,17 @@ def hash_schema(
 ) -> Schema:
     """Projeta schemas novos para preservar os hashes oficiais anteriores.
 
-    v5 sem nenhum banco preenchido projeta para v4; v4 sem parcelas (inclusive
-    após a projeção de v5) projeta para v3. Com qualquer banco preenchido, usa
-    o hash v5 completo, incluindo a coluna bank.
+    v6 sem ``closingDay`` nem ``invoices`` preenchidos em cartões projeta para
+    v5; v5 sem nenhum banco preenchido projeta para v4; v4 sem parcelas
+    (inclusive após as projeções anteriores) projeta para v3. Com qualquer
+    banco preenchido, usa o hash v5 completo, incluindo a coluna bank; com
+    qualquer dado de fechamento ou faturas em cartão, usa o hash v6 completo.
     """
-    if schema.version == LATEST_SCHEMA_VERSION and not has_banks(conn, schema, database):
+    if schema.version == LATEST_SCHEMA_VERSION and not has_card_billing(
+        conn, schema, database
+    ):
+        schema = _schema_for_version(BANK_SCHEMA_VERSION, legacy_schema, catalog)
+    if schema.version == BANK_SCHEMA_VERSION and not has_banks(conn, schema, database):
         schema = _schema_for_version(INSTALLMENTS_SCHEMA_VERSION, legacy_schema, catalog)
     if schema.version == INSTALLMENTS_SCHEMA_VERSION and not has_installments(
         conn, schema, database

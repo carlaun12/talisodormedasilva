@@ -58,24 +58,29 @@ para que validação, hash e contagem enxerguem um estado consistente, mesmo com
 escritores concorrentes, e confere:
 
 - `PRAGMA quick_check` igual a `ok`;
-- `PRAGMA user_version` igual a 3, 4 ou 5;
+- `PRAGMA user_version` igual a 3, 4, 5 ou 6;
 - `room_master_table` com o `identityHash` do schema Room correspondente ao app
-  (versão 3, 4 ou 5);
+  (versão 3, 4, 5 ou 6);
 - colunas de `loans`, `cards`, `recurring`, `payments` e `setup` conforme
-  `app/schemas/com.clearly.data.ClearlyDatabase/3.json`, `4.json` ou `5.json`.
+  `app/schemas/com.clearly.data.ClearlyDatabase/3.json`, `4.json`, `5.json` ou
+  `6.json`.
 
 A versão 4 acrescenta apenas a coluna anulável `loans.totalInstallments`;
 empréstimos antigos permanecem válidos com `NULL` e mantêm o comportamento
 legado. A versão 5 acrescenta a coluna anulável `bank` ao final de `loans` e
-`cards`; registros antigos permanecem válidos sem banco. Bancos v3 e v4
-continuam aceitos.
+`cards`; registros antigos permanecem válidos sem banco. A versão 6 acrescenta
+as colunas anuláveis `cards.closingDay` (INTEGER) e `cards.invoices` (TEXT);
+cartões antigos permanecem válidos com `NULL`. Bancos v3, v4 e v5 continuam
+aceitos.
 
-Hashes e baselines oficiais v3 e v4 são preservados no upgrade: um banco v5 sem
-nenhum `bank` preenchido em `loans` ou `cards` usa o hash lógico v4; se também
-não houver `totalInstallments` preenchido, usa o hash v3. Quando qualquer
-`bank` estiver preenchido em qualquer uma dessas tabelas, o hash v5 completo é
-usado, incluindo `bank`. Um baseline v3 ou v4 é aceito após o upgrade e passa a
-ser gravado como v5.
+Hashes e baselines oficiais v3, v4 e v5 são preservados no upgrade: um banco v6
+sem `closingDay` nem `invoices` preenchidos em `cards` projeta para v5 antes da
+regra de bancos; um banco v5 sem nenhum `bank` preenchido em `loans` ou `cards`
+projeta para v4; se também não houver `totalInstallments` preenchido, projeta
+para v3. Quando qualquer `bank` estiver preenchido em `loans` ou `cards`, o hash
+v5 completo é usado, incluindo `bank`. Quando houver `closingDay` ou `invoices`
+preenchido em `cards`, o hash v6 completo é usado. Um baseline v3, v4 ou v5 é
+aceito após o upgrade e passa a ser gravado como v6.
 
 O hash lógico é calculado com SHA-256 sobre as linhas ordenadas dessas cinco
 tabelas, incluindo os nomes das tabelas, colunas e valores com distinção de tipo
@@ -98,7 +103,8 @@ registros em `loans`, `cards`, `recurring` e `payments`.
   Em erro, a transação é desfeita. Se a conferência posterior ao commit indicar
   divergência (por exemplo, edição concorrente), a sincronização para sem
   restaurar o backup, para não sobrescrever essas edições, e o baseline não
-  avança.
+  avança. Alterações em `cards.closingDay` e `cards.invoices` são sincronizadas
+  como qualquer outro dado financeiro.
 - **Somente o Linux mudou:** aguarda o processo `com.clearly` fechar (`pidof`),
   salva o snapshot Android anterior em `backups/`, gera um snapshot SQLite
   consistente do banco local e o envia para o cache privado do app. A aplicação
@@ -135,6 +141,8 @@ Cobrem descoberta USB/mDNS e conferência de serial, validação de schema e
 rollback, concorrência de transação e lock de instância, além de limpeza de
 temporários e sidecars WAL, `setup` ignorado no vazio, visão consistente na
 inspeção, edição concorrente pós-commit sem restauração, baseline já correto
-sem regravação, sincronização de `totalInstallments` e `bank` nas duas
-direções, transições v3/v4/v5 com baselines oficiais anteriores e projeção de
-hash sem bancos, e divergência de versões sem gravação.
+sem regravação, sincronização de `totalInstallments`, `bank`, `closingDay` e
+`invoices` nas duas direções, transições v3/v4/v5/v6 com baselines oficiais
+anteriores, projeção v6 sem dados de cartão para v5 antes da regra de bancos,
+mudança de faturas, divergência de versões sem gravação, e cobertura sem banco
+real.

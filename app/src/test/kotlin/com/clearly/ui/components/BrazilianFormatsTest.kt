@@ -55,6 +55,9 @@ class BrazilianFormatsTest {
         assertEquals("Débito automático", payment(PaymentMethod.AUTO_DEBIT).methodLabel(emptyList()))
         assertEquals("Cartão de crédito · Visa Sapphire •••• 4820",
             payment(PaymentMethod.CREDIT_CARD, card.id).methodLabel(listOf(card)))
+        val automaticCard = card.copy(id = 8, name = "Itaú •••• 0012", last4 = "0012", bank = "Itaú")
+        assertEquals("Cartão de crédito · Itaú •••• 0012",
+            payment(PaymentMethod.CREDIT_CARD, automaticCard.id).methodLabel(listOf(automaticCard)))
         assertEquals("Cartão de crédito", payment(PaymentMethod.CREDIT_CARD, card.id).methodLabel(emptyList()))
         assertEquals("Cartão de crédito", payment(PaymentMethod.CREDIT_CARD, 99).methodLabel(listOf(card)))
         assertNull(payment(null).methodLabel(listOf(card)))

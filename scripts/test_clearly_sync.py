@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import clearly_sync as sync  # noqa: E402
 
 SCHEMA = sync.load_schema()
+SCHEMA_V5 = sync.load_schema(version=5)
 SCHEMA_V4 = sync.load_schema(version=4)
 SCHEMA_V3 = sync.load_schema(version=3)
 REMOTE_PATTERN = re.compile(r"cache/clearly-sync-[0-9a-f]+\.db")
@@ -31,6 +32,8 @@ def sample_rows(
     total_installments=None,
     loan_bank=None,
     card_bank=None,
+    card_closing_day=None,
+    card_invoices=None,
 ):
     loan = {
         "id": 1,
@@ -67,6 +70,10 @@ def sample_rows(
     }
     if card_bank is not None:
         card["bank"] = card_bank
+    if card_closing_day is not None:
+        card["closingDay"] = card_closing_day
+    if card_invoices is not None:
+        card["invoices"] = card_invoices
     return {
         "loans": [loan],
         "cards": [card],
@@ -186,6 +193,16 @@ def bank_value(path, table):
         return conn.execute(
             f"SELECT bank FROM {sync.quote_ident(table)} WHERE id = 1"
         ).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def card_billing_values(path):
+    conn = sqlite3.connect(str(path))
+    try:
+        return conn.execute(
+            "SELECT closingDay, invoices FROM cards WHERE id = 1"
+        ).fetchone()
     finally:
         conn.close()
 
@@ -415,6 +432,24 @@ class ValidationTest(TempDirTest):
         with self.assertRaises(sync.SyncError):
             db_info(path)
 
+    def test_loads_supported_schema_versions_and_v6_card_columns(self):
+        self.assertEqual(sync.SUPPORTED_SCHEMA_VERSIONS, (3, 4, 5, 6))
+        self.assertEqual(SCHEMA.version, 6)
+        self.assertEqual(SCHEMA_V5.version, 5)
+        self.assertEqual(SCHEMA_V4.version, 4)
+        self.assertEqual(SCHEMA_V3.version, 3)
+        cards = table_schema("cards")
+        self.assertEqual(cards.columns[-2:], ("closingDay", "invoices"))
+        self.assertEqual(sync.load_schema(version=6), SCHEMA)
+        path = make_db(
+            self.root / "v6-card-fields.db",
+            sample_rows(card_closing_day=20, card_invoices='{"2027-01": 50000}'),
+        )
+        self.assertFalse(db_info(path).empty)
+        self.assertEqual(
+            card_billing_values(path), (20, '{"2027-01": 50000}')
+        )
+
 
 class LogicalHashTest(TempDirTest):
     def test_row_order_does_not_change_hash(self):
@@ -446,28 +481,78 @@ class LogicalHashTest(TempDirTest):
         second = make_db(self.root / "b.db", sample_rows(loan_remaining=800))
         self.assertNotEqual(db_info(first).logical_hash, db_info(second).logical_hash)
 
-    def test_v5_projects_hash_without_banks_to_v4_then_v3(self):
+    def test_v6_projects_hash_without_card_billing_to_v5_then_v4_then_v3(self):
         rows_v4 = sample_rows(total_installments=12)
         v4 = make_db(self.root / "v4.db", rows_v4, schema=SCHEMA_V4)
-        v5_with_installments = make_db(
-            self.root / "v5-installments.db", rows_v4, schema=SCHEMA
+        v6_with_installments = make_db(
+            self.root / "v6-installments.db", rows_v4, schema=SCHEMA
         )
         self.assertEqual(
             db_info(v4, SCHEMA_V4).logical_hash,
-            db_info(v5_with_installments).logical_hash,
+            db_info(v6_with_installments).logical_hash,
         )
 
         rows_v3 = sample_rows()
         v3 = make_db(self.root / "v3.db", rows_v3, schema=SCHEMA_V3)
-        v5 = make_db(self.root / "v5.db", rows_v3, schema=SCHEMA)
-        self.assertEqual(db_info(v3, SCHEMA_V3).logical_hash, db_info(v5).logical_hash)
+        v6 = make_db(self.root / "v6.db", rows_v3, schema=SCHEMA)
+        self.assertEqual(db_info(v3, SCHEMA_V3).logical_hash, db_info(v6).logical_hash)
 
-        v5_with_bank = make_db(
-            self.root / "v5-bank.db", sample_rows(loan_bank="Nubank"), schema=SCHEMA
+        v6_with_bank = make_db(
+            self.root / "v6-bank.db", sample_rows(loan_bank="Nubank"), schema=SCHEMA
         )
         self.assertNotEqual(
-            db_info(v5).logical_hash, db_info(v5_with_bank).logical_hash
+            db_info(v6).logical_hash, db_info(v6_with_bank).logical_hash
         )
+
+    def test_v6_without_card_billing_projects_to_v5_before_bank_rule(self):
+        rows = sample_rows(
+            total_installments=12, loan_bank="Nubank", card_bank="Itaú"
+        )
+        v5 = make_db(self.root / "v5-bank.db", rows, schema=SCHEMA_V5)
+        v6 = make_db(self.root / "v6-bank.db", rows, schema=SCHEMA)
+        self.assertEqual(
+            db_info(v5, SCHEMA_V5).logical_hash, db_info(v6).logical_hash
+        )
+
+    def test_v6_card_billing_uses_full_v6_hash(self):
+        rows = sample_rows(total_installments=12, loan_bank="Nubank")
+        v5 = make_db(self.root / "v5-base.db", rows, schema=SCHEMA_V5)
+        base = make_db(self.root / "v6-base.db", rows, schema=SCHEMA)
+        closing_day = make_db(
+            self.root / "v6-closing-day.db",
+            sample_rows(
+                total_installments=12, loan_bank="Nubank", card_closing_day=20
+            ),
+            schema=SCHEMA,
+        )
+        invoices = make_db(
+            self.root / "v6-invoices.db",
+            sample_rows(
+                total_installments=12,
+                loan_bank="Nubank",
+                card_invoices='{"2027-01": 50000}',
+            ),
+            schema=SCHEMA,
+        )
+        changed_invoices = make_db(
+            self.root / "v6-invoices-changed.db",
+            sample_rows(
+                total_installments=12,
+                loan_bank="Nubank",
+                card_invoices='{"2027-01": 60000}',
+            ),
+            schema=SCHEMA,
+        )
+        self.assertEqual(
+            db_info(v5, SCHEMA_V5).logical_hash, db_info(base).logical_hash
+        )
+        hashes = {
+            db_info(base).logical_hash,
+            db_info(closing_day).logical_hash,
+            db_info(invoices).logical_hash,
+            db_info(changed_invoices).logical_hash,
+        }
+        self.assertEqual(len(hashes), 4)
 
     def test_bank_in_any_table_changes_hash(self):
         base = make_db(self.root / "base.db", sample_rows(), schema=SCHEMA)
@@ -779,7 +864,7 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 5)
+        self.assertEqual(baseline.schema_version, 6)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
 
         make_db(self.android, sample_rows(total_installments=10))
@@ -787,7 +872,7 @@ class SyncFlowTest(TempDirTest):
         self.assertEqual(result, "android-para-linux")
         self.assertEqual(10, loan_total_installments(self.paths.local_db))
 
-    def test_upgrade_from_v4_to_v5_preserves_hash_and_accepts_v4_baseline(self):
+    def test_upgrade_from_v4_to_v6_preserves_hash_and_accepts_v4_baseline(self):
         make_db(self.android, sample_rows(total_installments=12), schema=SCHEMA_V4)
         result, _ = self.run_sync()
         self.assertEqual(result, "importado")
@@ -808,9 +893,37 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 5)
+        self.assertEqual(baseline.schema_version, 6)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
         self.assertEqual(baseline.android_hash, v4_hash)
+
+    def test_upgrade_from_v5_to_v6_preserves_hash_and_accepts_v5_baseline(self):
+        rows = sample_rows(
+            total_installments=12, loan_bank="Nubank", card_bank="Itaú"
+        )
+        make_db(self.android, rows, schema=SCHEMA_V5)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(5, sync.read_user_version(self.paths.local_db))
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA_V5)
+        self.assertEqual(baseline.schema_version, 5)
+        self.assertEqual(baseline.identity_hash, SCHEMA_V5.identity_hash)
+        v5_hash = baseline.android_hash
+        self.assertEqual(
+            v5_hash, db_info(self.paths.local_db, SCHEMA_V5).logical_hash
+        )
+
+        make_db(self.android, rows, schema=SCHEMA)
+        make_db(self.paths.local_db, rows, schema=SCHEMA)
+        self.assertEqual(v5_hash, db_info(self.android).logical_hash)
+        self.assertEqual(v5_hash, db_info(self.paths.local_db).logical_hash)
+
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.schema_version, 6)
+        self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
+        self.assertEqual(baseline.android_hash, v5_hash)
 
     def test_syncs_banks_both_directions(self):
         make_db(
@@ -845,6 +958,55 @@ class SyncFlowTest(TempDirTest):
         self.assertEqual(result, "linux-para-android")
         self.assertEqual("Banco do Brasil", bank_value(self.android, "loans"))
         self.assertEqual("Caixa", bank_value(self.android, "cards"))
+
+    def test_syncs_v6_card_billing_and_invoice_changes_both_directions(self):
+        make_db(
+            self.android,
+            sample_rows(
+                total_installments=12,
+                card_closing_day=20,
+                card_invoices='{"2027-01": 50000}',
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(
+            card_billing_values(self.paths.local_db),
+            (20, '{"2027-01": 50000}'),
+        )
+
+        make_db(
+            self.android,
+            sample_rows(
+                total_installments=12,
+                card_closing_day=20,
+                card_invoices='{"2027-01": 60000, "2027-02": 10000}',
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(
+            card_billing_values(self.paths.local_db),
+            (20, '{"2027-01": 60000, "2027-02": 10000}'),
+        )
+
+        make_db(
+            self.paths.local_db,
+            sample_rows(
+                total_installments=12,
+                card_closing_day=25,
+                card_invoices='{"2027-03": 75000}',
+            ),
+            schema=SCHEMA,
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "linux-para-android")
+        self.assertEqual(
+            card_billing_values(self.android),
+            (25, '{"2027-03": 75000}'),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
 
     def test_syncs_v3_databases_without_upgrading_them(self):
         make_db(self.android, sample_rows(loan_remaining=800), schema=SCHEMA_V3)
@@ -891,6 +1053,35 @@ class SyncFlowTest(TempDirTest):
         self.assertEqual(android_before, self.android.read_bytes())
         self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
         self.assertEqual(list(self.paths.backups.iterdir()), [])
+
+    def test_v5_and_v6_divergent_versions_fail_without_writing(self):
+        rows = sample_rows(total_installments=12, loan_bank="Nubank")
+        make_db(self.android, rows, schema=SCHEMA_V5)
+        self.run_sync()
+        baseline_before = self.paths.baseline.read_bytes()
+
+        make_db(self.android, rows, schema=SCHEMA)
+        android_before = self.android.read_bytes()
+        local_before = self.paths.local_db.read_bytes()
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertIn("abra ambos os apps atualizados", str(caught.exception))
+        self.assertEqual(local_before, self.paths.local_db.read_bytes())
+        self.assertEqual(android_before, self.android.read_bytes())
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
+
+        make_db(self.android, rows, schema=SCHEMA_V5)
+        make_db(self.paths.local_db, rows, schema=SCHEMA)
+        android_before = self.android.read_bytes()
+        local_before = self.paths.local_db.read_bytes()
+        with self.assertRaises(sync.SyncError) as caught:
+            self.run_sync()
+        self.assertTrue(caught.exception.fatal)
+        self.assertIn("abra ambos os apps atualizados", str(caught.exception))
+        self.assertEqual(local_before, self.paths.local_db.read_bytes())
+        self.assertEqual(android_before, self.android.read_bytes())
+        self.assertEqual(self.paths.baseline.read_bytes(), baseline_before)
 
     def test_instance_lock_blocks_second_execution(self):
         with sync.InstanceLock(self.paths.lock):

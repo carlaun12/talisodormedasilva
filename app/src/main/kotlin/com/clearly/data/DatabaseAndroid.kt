@@ -26,3 +26,9 @@ internal val issuerBankMigration = object : Migration(4, 5) {
         issuerBankMigrationStatements.forEach(db::execSQL)
     }
 }
+
+internal val cardInvoicesMigration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        cardInvoicesMigrationStatements.forEach(db::execSQL)
+    }
+}

@@ -1,8 +1,10 @@
 package com.clearly.ui
 
 import com.clearly.domain.AmountStatus
+import com.clearly.domain.CardInvoice
 import com.clearly.domain.ComputePayoffDate
 import com.clearly.domain.ComputeUtilization
+import com.clearly.domain.CreditCard
 import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.GetDueThisMonth
@@ -140,6 +142,16 @@ class ClearlyController(
         update("Recorrência atualizada", onSuccess) {
             repository.updateRecurring(original, edited)
         }
+
+    fun updateCardInvoices(
+        card: CreditCard,
+        closingDay: Int,
+        dueDay: Int,
+        invoices: List<CardInvoice>,
+        onSuccess: () -> Unit,
+    ) = update("Faturas do cartão atualizadas", onSuccess) {
+        repository.updateCardInvoices(card, closingDay, dueDay, invoices)
+    }
 
     fun pay(
         source: FinancialSource,

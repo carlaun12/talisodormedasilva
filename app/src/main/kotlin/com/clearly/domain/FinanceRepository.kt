@@ -12,6 +12,7 @@ interface FinanceRepository {
     suspend fun renameLoan(id: Long, name: String)
     suspend fun deleteLoan(expected: Loan, expectedPaymentCount: Int)
     suspend fun setBank(key: SourceKey, bank: String)
+    suspend fun updateCardInvoices(card: CreditCard, closingDay: Int, dueDay: Int, invoices: List<CardInvoice>)
     suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense)
     suspend fun markPaid(
         key: SourceKey,

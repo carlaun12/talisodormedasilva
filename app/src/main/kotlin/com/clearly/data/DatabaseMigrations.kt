@@ -21,3 +21,9 @@ internal val issuerBankMigrationStatements = listOf(
     "ALTER TABLE loans ADD COLUMN bank TEXT",
     "ALTER TABLE cards ADD COLUMN bank TEXT",
 )
+
+// Nullable so cards created before monthly invoices keep their legacy rules.
+internal val cardInvoicesMigrationStatements = listOf(
+    "ALTER TABLE cards ADD COLUMN closingDay INTEGER",
+    "ALTER TABLE cards ADD COLUMN invoices TEXT",
+)

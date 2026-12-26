@@ -25,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
@@ -131,10 +130,7 @@ fun CategoryScreen(
             EmptyCategory(type, onAdd)
         } else when (type) {
             SourceType.LOAN -> data.portfolio.loans.forEach { LoanCard(it, { onOpen(it) }, Modifier.fillMaxWidth()) }
-            SourceType.CARD -> {
-                StackedCardsWallet(data.portfolio.cards, utilization, onOpen)
-                if (data.portfolio.cards.size > 1) CardStrip(data.portfolio.cards, utilization, onOpen)
-            }
+            SourceType.CARD -> StackedCardsWallet(data.portfolio.cards, utilization, onOpen)
             SourceType.RECURRING -> RecurringSection(data, onOpen, onToggle)
         }
     }
@@ -148,7 +144,7 @@ private fun EmptyCategory(type: SourceType, onAdd: () -> Unit) {
 @Composable
 private fun CardStrip(cards: List<CreditCard>, utilization: (CreditCard) -> Double, onOpen: (CreditCard) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = if (LocalDensity.current.fontScale > 1.3f) minOf(maxWidth, 340.dp) else minOf(maxWidth, 220.dp)
+        val width = if (cards.size == 1) maxWidth else minOf(maxWidth, 300.dp)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(ClearlySpacing.gap)) {
             itemsIndexed(cards, key = { _, card -> card.id }) { index, card ->
                 CreditCardTile(card, utilization(card), { onOpen(card) }, Modifier.width(width), warm = index % 2 == 1)

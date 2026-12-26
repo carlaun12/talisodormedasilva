@@ -3,6 +3,7 @@ package com.clearly.data
 import androidx.room.withTransaction
 import com.clearly.BuildConfig
 import com.clearly.domain.CreditCard
+import com.clearly.domain.CardInvoice
 import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
@@ -12,13 +13,16 @@ import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
+import com.clearly.domain.automaticCardName
 import com.clearly.domain.canRecordPayment
 import com.clearly.domain.canReopenAfterRemoving
+import com.clearly.domain.isAutomaticCardName
 import com.clearly.domain.normalizeBank
 import com.clearly.domain.normalizedName
 import com.clearly.domain.onDay
 import com.clearly.domain.validateBank
 import com.clearly.domain.validateName
+import com.clearly.domain.withInvoices
 import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
@@ -72,9 +76,37 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
         database.withTransaction {
             when (key.type) {
                 SourceType.LOAN -> check(dao.updateLoanBank(key.id, normalized) == 1) { "Empréstimo não encontrado." }
-                SourceType.CARD -> check(dao.updateCardBank(key.id, normalized) == 1) { "Cartão não encontrado." }
+                SourceType.CARD -> {
+                    val card = checkNotNull(dao.card(key.id)) { "Cartão não encontrado." }
+                    val updatedName = if (isAutomaticCardName(card.name, card.bank, card.last4)) {
+                        automaticCardName(normalized, card.last4)
+                    } else card.name
+                    dao.update(card.copy(bank = normalized, name = updatedName))
+                }
                 SourceType.RECURRING -> error("Bancos só se aplicam a empréstimos e cartões.")
             }
+        }
+    }
+
+    override suspend fun updateCardInvoices(
+        card: CreditCard,
+        closingDay: Int,
+        dueDay: Int,
+        invoices: List<CardInvoice>,
+    ) {
+        database.withTransaction {
+            val stored = checkNotNull(dao.card(card.id)) { "Cartão não encontrado." }
+            val current = stored.toModel()
+            check(current == card) { "Cartão foi alterado." }
+            val updated = current.withInvoices(closingDay, dueDay, invoices)
+            val paidMonths = dao.payments()
+                .filter { it.sourceType == SourceType.CARD && it.sourceId == card.id }
+                .map { YearMonth.from(it.dueDate) }
+                .toSet()
+            check(updated.invoices.none { it.month in paidMonths }) {
+                "Não é possível reabrir faturas de meses já pagos."
+            }
+            dao.update(CardEntity(updated))
         }
     }
 
@@ -167,10 +199,17 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
                     principal
                 }
                 is CreditCard -> {
-                    dao.update(CardEntity(source.copy(
-                        balance = source.balance - payment,
-                        dueDate = YearMonth.from(expectedDueDate).plusMonths(1).onDay(source.dueDay),
-                    )))
+                    val updated = if (source.closingDay != null) {
+                        val firstInvoice = source.invoices.firstOrNull() ?: return@withTransaction
+                        check(firstInvoice.month.onDay(source.dueDay) == expectedDueDate)
+                        source.withInvoices(source.closingDay, source.dueDay, source.invoices.drop(1))
+                    } else {
+                        source.copy(
+                            balance = source.balance - payment,
+                            dueDate = YearMonth.from(expectedDueDate).plusMonths(1).onDay(source.dueDay),
+                        )
+                    }
+                    dao.update(CardEntity(updated))
                     payment
                 }
                 is RecurringExpense -> {

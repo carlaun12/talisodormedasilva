@@ -57,6 +57,18 @@ fun validateName(value: String): String? {
 
 fun normalizedName(value: String): String = value.trim()
 
+fun cardIdentifier(last4: String): String = "•••• $last4"
+
+fun automaticCardName(bank: String, last4: String): String {
+    val normalizedBank = normalizeBank(bank)
+    return if (normalizedBank.isEmpty()) cardIdentifier(last4) else "$normalizedBank ${cardIdentifier(last4)}"
+}
+
+fun isAutomaticCardName(name: String, bank: String?, last4: String): Boolean {
+    val normalizedBank = bank?.let(::normalizeBank).orEmpty()
+    return normalizedBank.isNotEmpty() && name == automaticCardName(normalizedBank, last4)
+}
+
 private val legacyAutomaticLoanName =
     Regex("^(Parcelado de R\\$ [\\d.]+,\\d{2}) · 1º vencimento \\d{2}/\\d{2}/\\d{4}$")
 
@@ -107,9 +119,18 @@ data class CreditCard(
     override val muted: Boolean = false,
     val trackedSince: LocalDate? = null,
     val bank: String? = null,
+    val closingDay: Int? = null,
+    val invoices: List<CardInvoice> = emptyList(),
 ) : FinancialSource {
     override val amountDue get() = minOf(minPayment, balance)
     override val key get() = SourceKey(SourceType.CARD, id)
+
+    fun hasAutomaticName(): Boolean = isAutomaticCardName(name, bank, last4)
+
+    fun nameWithIdentifier(): String {
+        val identifier = cardIdentifier(last4)
+        return if (name.contains(identifier)) name else "$name $identifier"
+    }
 }
 
 data class RecurringExpense(

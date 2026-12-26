@@ -19,6 +19,7 @@ fun clearlyDatabaseBuilder(path: Path): RoomDatabase.Builder<ClearlyDatabase> {
             paymentMethodMigrationJvm,
             loanInstallmentsMigrationJvm,
             issuerBankMigrationJvm,
+            cardInvoicesMigrationJvm,
         )
 }
 
@@ -35,3 +36,4 @@ internal val recurringAmountMigrationJvm = sqlMigration(1, 2, recurringAmountMig
 internal val paymentMethodMigrationJvm = sqlMigration(2, 3, paymentMethodMigrationStatements)
 internal val loanInstallmentsMigrationJvm = sqlMigration(3, 4, loanInstallmentsMigrationStatements)
 internal val issuerBankMigrationJvm = sqlMigration(4, 5, issuerBankMigrationStatements)
+internal val cardInvoicesMigrationJvm = sqlMigration(5, 6, cardInvoicesMigrationStatements)

@@ -43,15 +43,18 @@ fun RecurringExpense.canReopenAfterRemoving(payment: Payment, lastPaidDueDate: L
     payment.key == key && payment.dueDate == lastPaidDueDate && confirmedAmount == null &&
         frequency.next(payment.dueDate, anchorDay) == dueDate
 
+private val CreditCard.debtBalance: Long
+    get() = if (closingDay != null || invoices.isNotEmpty()) invoices.sumOf(CardInvoice::amount) else balance
+
 class GetTotalOwed @Inject constructor() {
     operator fun invoke(portfolio: Portfolio): Long =
-        portfolio.loans.sumOf(Loan::remaining) + portfolio.cards.sumOf(CreditCard::balance)
+        portfolio.loans.sumOf(Loan::remaining) + portfolio.cards.sumOf(CreditCard::debtBalance)
 
     fun changeSince(portfolio: Portfolio, since: LocalDate): Long {
         val newLoans = portfolio.loans.filter { it.trackedSince != null && it.trackedSince >= since }
         val newCards = portfolio.cards.filter { it.trackedSince != null && it.trackedSince >= since }
         val newKeys = (newLoans.map(Loan::key) + newCards.map(CreditCard::key)).toSet()
-        val newDebt = newLoans.sumOf(Loan::remaining) + newCards.sumOf(CreditCard::balance)
+        val newDebt = newLoans.sumOf(Loan::remaining) + newCards.sumOf(CreditCard::debtBalance)
         val principalPaid = portfolio.payments.filter { it.date >= since && it.key !in newKeys }
             .sumOf(Payment::principalPaid)
         return newDebt - principalPaid
@@ -83,7 +86,16 @@ class GetUpcomingPayments @Inject constructor() {
             loan.copy(remaining = remaining, dueDate = YearMonth.from(loan.dueDate).plusMonths(1).onDay(loan.dueDay))
                 .takeIf { remaining > 0 }
         }.map { UpcomingPayment(it.key, it.displayName, it.amountDue, it.dueDate) }
-        is CreditCard -> sequenceOf(UpcomingPayment(source.key, source.name, source.amountDue, source.dueDate))
+        is CreditCard -> {
+            val usesInvoices = source.closingDay != null || source.invoices.isNotEmpty()
+            if (!usesInvoices) {
+                sequenceOf(UpcomingPayment(source.key, source.name, source.amountDue, source.dueDate))
+            } else {
+                source.invoices.sortedBy { it.month }.asSequence().map { invoice ->
+                    UpcomingPayment(source.key, source.name, invoice.amount, invoice.month.onDay(source.dueDay))
+                }
+            }
+        }
         is RecurringExpense -> {
             val estimate = source.estimateAmount(payments)
             generateSequence(source.dueDate) { source.frequency.next(it, source.anchorDay) }
@@ -129,7 +141,7 @@ class ComputePayoffDate @Inject constructor() {
     }
 
     fun portfolio(portfolio: Portfolio, today: LocalDate): PayoffEstimate? {
-        val debts = portfolio.loans.filter { it.remaining > 0 } + portfolio.cards.filter { it.balance > 0 }
+        val debts = portfolio.loans.filter { it.remaining > 0 } + portfolio.cards.filter { it.debtBalance > 0 }
         val estimates = debts.map { debt ->
             val first = maxOf(today, debt.dueDate)
             when (debt) {
@@ -138,7 +150,15 @@ class ComputePayoffDate @Inject constructor() {
                 } else {
                     invoke(debt.remaining, debt.apr, debt.monthlyPayment, 0, first)
                 }
-                is CreditCard -> invoke(debt.balance, debt.apr, debt.minPayment, 0, first)
+                is CreditCard -> {
+                    val openInvoices = debt.invoices.filter { it.amount > 0 }
+                    if (openInvoices.isNotEmpty()) {
+                        val lastDue = openInvoices.maxOf { it.month }.onDay(debt.dueDay)
+                        PayoffEstimate(maxOf(today, lastDue), openInvoices.size)
+                    } else {
+                        invoke(debt.balance, debt.apr, debt.minPayment, 0, first)
+                    }
+                }
                 is RecurringExpense -> error("Recurring expenses are excluded from debt")
             } ?: return null
         }

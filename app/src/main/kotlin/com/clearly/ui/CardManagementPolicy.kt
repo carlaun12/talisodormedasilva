@@ -3,8 +3,8 @@ package com.clearly.ui
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.SourceType
 
-// Single switch for the temporary card management shutdown.
-internal const val CARD_MANAGEMENT_ENABLED = false
+// Single switch for temporarily disabling card management.
+internal const val CARD_MANAGEMENT_ENABLED = true
 internal const val CARDS_UNAVAILABLE_MESSAGE = "Cartões temporariamente indisponíveis"
 
 internal fun isCardManagementBlocked(type: SourceType): Boolean =

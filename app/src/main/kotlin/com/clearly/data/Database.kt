@@ -11,6 +11,7 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.PrimaryKey
+import com.clearly.domain.CardInvoice
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Frequency
 import com.clearly.domain.Loan
@@ -20,6 +21,7 @@ import com.clearly.domain.RecurringAmountMode
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
 import java.time.LocalDate
+import java.time.YearMonth
 
 @Entity(tableName = "loans")
 data class LoanEntity(
@@ -39,19 +41,38 @@ data class LoanEntity(
         termMonthsLeft, autopay, dueDate, muted, trackedSince, totalInstallments, bank)
 }
 
+internal fun encodeCardInvoices(invoices: List<CardInvoice>): String =
+    invoices.sortedBy { it.month }.joinToString(",") { "${it.month}:${it.amount}" }
+
+internal fun decodeCardInvoices(value: String?): List<CardInvoice> {
+    if (value.isNullOrEmpty()) return emptyList()
+    return value.split(",").map { entry ->
+        val separator = entry.indexOf(':')
+        require(separator > 0) { "Fatura inválida: $entry" }
+        CardInvoice(
+            month = YearMonth.parse(entry.substring(0, separator)),
+            amount = entry.substring(separator + 1).toLong(),
+        )
+    }.sortedBy { it.month }
+}
+
 @Entity(tableName = "cards")
 data class CardEntity(
     @PrimaryKey(autoGenerate = true) val id: Long, val name: String, val network: String,
     val last4: String, val balance: Long, val creditLimit: Long, val minPayment: Long,
     val dueDate: LocalDate, val apr: Double, val dueDay: Int, val muted: Boolean, val trackedSince: LocalDate?,
     val bank: String? = null,
+    val closingDay: Int? = null,
+    val invoices: String? = null,
 ) {
     constructor(card: CreditCard) : this(
         card.id, card.name, card.network, card.last4, card.balance, card.limit,
         card.minPayment, card.dueDate, card.apr, card.dueDay, card.muted, card.trackedSince, card.bank,
+        card.closingDay,
+        if (card.closingDay == null && card.invoices.isEmpty()) null else encodeCardInvoices(card.invoices),
     )
     fun toModel() = CreditCard(id, name, network, last4, balance, creditLimit, minPayment,
-        dueDate, apr, dueDay, muted, trackedSince, bank)
+        dueDate, apr, dueDay, muted, trackedSince, bank, closingDay, decodeCardInvoices(invoices))
 }
 
 @Entity(tableName = "recurring")
@@ -149,4 +170,4 @@ abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
 
-internal const val ClearlySchemaVersion = 5
+internal const val ClearlySchemaVersion = 6

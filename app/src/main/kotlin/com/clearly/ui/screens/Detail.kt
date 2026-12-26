@@ -43,6 +43,7 @@ import com.clearly.domain.canRecordPayment
 import com.clearly.domain.estimateAmount
 import com.clearly.domain.normalizeBank
 import com.clearly.domain.normalizedName
+import com.clearly.domain.onDay
 import com.clearly.domain.projectPayment
 import com.clearly.domain.validateBank
 import com.clearly.domain.validateName
@@ -81,6 +82,7 @@ fun DetailScreen(
     onDeleteLoan: () -> Unit,
     onEditBank: () -> Unit,
     onRemovePayment: (Payment) -> Unit,
+    onEditInvoices: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val recurring = source as? RecurringExpense
@@ -112,7 +114,11 @@ fun DetailScreen(
                         "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
                             if (source.autopay) " · Débito automático" else ""
                     }
-                    is CreditCard -> "Saldo de ${money(source.balance)}"
+                    is CreditCard -> if (source.closingDay != null || source.invoices.isNotEmpty()) {
+                        "Total das faturas: ${money(source.balance)}"
+                    } else {
+                        "Saldo de ${money(source.balance)}"
+                    }
                     is RecurringExpense -> "${source.category} · ${source.frequency.label}"
                 }
                 Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -120,6 +126,9 @@ fun DetailScreen(
                     Text(bankLabel(bank), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+        if (source is CreditCard) {
+            CardInvoiceSummary(source)
         }
         if (source.canRecordPayment) {
             if (variable) {
@@ -148,6 +157,11 @@ fun DetailScreen(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) {
                 Text("Excluir empréstimo")
+            }
+        }
+        if (source is CreditCard) {
+            OutlinedButton(onClick = onEditInvoices, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text("Editar faturas")
             }
         }
         if (source is Loan || source is CreditCard) {
@@ -262,6 +276,73 @@ private fun sourceBank(source: FinancialSource): String? = when (source) {
     is Loan -> source.bank
     is CreditCard -> source.bank
     else -> null
+}
+
+@Composable
+private fun CardInvoiceSummary(card: CreditCard) {
+    val invoices = card.invoices.sortedBy { it.month }
+    val hasLegacySingleInvoice = invoices.isEmpty() && card.balance > 0
+    if (invoices.isEmpty() && !hasLegacySingleInvoice && card.closingDay == null) return
+    Surface(shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Faturas pendentes", style = MaterialTheme.typography.titleMedium)
+            val days = if (card.closingDay != null) {
+                "Fechamento dia ${card.closingDay} · Vencimento dia ${card.dueDay}"
+            } else {
+                "Vencimento dia ${card.dueDay}"
+            }
+            Text(days, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (invoices.isNotEmpty()) {
+                invoices.forEachIndexed { index, invoice ->
+                    if (index > 0) HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(formatInvoiceMonth(invoice.month), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Vence em ${invoice.month.onDay(card.dueDay).fullLabel()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(money(invoice.amount), style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Total comprometido", style = MaterialTheme.typography.labelLarge)
+                    Text(money(card.balance), style = MaterialTheme.typography.titleMedium)
+                }
+            } else if (hasLegacySingleInvoice) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(formatInvoiceMonth(java.time.YearMonth.from(card.dueDate)),
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Vence em ${card.dueDate.fullLabel()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(money(card.balance), style = MaterialTheme.typography.titleSmall)
+                }
+            } else {
+                Text("Nenhuma fatura pendente.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 @Composable

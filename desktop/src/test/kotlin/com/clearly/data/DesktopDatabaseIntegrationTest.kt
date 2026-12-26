@@ -2,6 +2,7 @@ package com.clearly.data
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.clearly.domain.CardInvoice
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Frequency
 import com.clearly.domain.GetTotalOwed
@@ -16,6 +17,7 @@ import com.clearly.domain.canRecordPayment
 import com.clearly.domain.installmentLoan
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -799,6 +801,50 @@ class DesktopDatabaseIntegrationTest {
     }
 
     @Test
+    fun setBankUpdatesGeneratedCardNameAndPreservesCustomName() = runBlocking {
+        val path = temporaryFolder.root.toPath().resolve("bank-card-name.db")
+        val dueDate = LocalDate.of(2027, 7, 15)
+        val database = clearlyDatabase(path)
+        try {
+            val repository = RoomFinanceRepository(database)
+            repository.add(CreditCard(
+                name = "Banco Inicial •••• 0012",
+                network = "Visa",
+                last4 = "0012",
+                balance = 10_000,
+                limit = 100_000,
+                minPayment = 1_000,
+                dueDate = dueDate,
+                apr = 0.0,
+                bank = "Banco Inicial",
+            ))
+            repository.add(CreditCard(
+                name = "Cartão personalizado",
+                network = "Mastercard",
+                last4 = "4820",
+                balance = 20_000,
+                limit = 200_000,
+                minPayment = 2_000,
+                dueDate = dueDate,
+                apr = 0.0,
+                bank = "Banco Inicial",
+            ))
+
+            val cards = repository.load().cards.associateBy { it.last4 }
+            repository.setBank(cards.getValue("0012").key, "  Cooperativa   Nova  ")
+            repository.setBank(cards.getValue("4820").key, "Cooperativa Nova")
+
+            val updated = repository.load().cards.associateBy { it.last4 }
+            assertEquals("Cooperativa Nova", updated.getValue("0012").bank)
+            assertEquals("Cooperativa Nova •••• 0012", updated.getValue("0012").name)
+            assertEquals("Cooperativa Nova", updated.getValue("4820").bank)
+            assertEquals("Cartão personalizado", updated.getValue("4820").name)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun migratesVersion4DatabasePreservingLegacyDataAndLinksBanks() = runBlocking {
         val path = temporaryFolder.root.toPath().resolve("legacy-v4.db")
         val dueDate = LocalDate.of(2027, 8, 10)
@@ -844,6 +890,227 @@ class DesktopDatabaseIntegrationTest {
         }
     }
 
+    @Test
+    fun cardInvoicesPersistDistinctPaymentsGapsAndZeroedBalanceAcrossReopen() = runBlocking {
+        val path = temporaryFolder.root.toPath().resolve("card-invoices.db")
+        val database = clearlyDatabase(path)
+        try {
+            val repository = RoomFinanceRepository(database)
+            repository.add(CreditCard(
+                name = "Cartão principal",
+                network = "Visa",
+                last4 = "4820",
+                balance = 12_345,
+                limit = 100_000,
+                minPayment = 1_000,
+                dueDate = LocalDate.of(2027, 1, 10),
+                apr = 0.0,
+                bank = "Banco Teste",
+            ))
+            val legacy = repository.load().cards.single()
+            repository.updateCardInvoices(
+                card = legacy,
+                closingDay = 20,
+                dueDay = 10,
+                invoices = listOf(
+                    CardInvoice(YearMonth.of(2027, 3), 25_000),
+                    CardInvoice(YearMonth.of(2027, 1), 10_000),
+                ),
+            )
+            val updated = repository.load().cards.single()
+            assertEquals(20, updated.closingDay)
+            assertEquals(10, updated.dueDay)
+            assertEquals(
+                listOf(
+                    CardInvoice(YearMonth.of(2027, 1), 10_000),
+                    CardInvoice(YearMonth.of(2027, 3), 25_000),
+                ),
+                updated.invoices,
+            )
+            assertEquals(35_000L, updated.balance)
+            assertEquals(10_000L, updated.minPayment)
+            assertEquals(LocalDate.of(2027, 1, 10), updated.dueDate)
+
+            repository.markPaid(updated.key, LocalDate.of(2027, 1, 10), LocalDate.of(2027, 1, 5))
+            val afterFirst = repository.load()
+            val cardAfterFirst = afterFirst.cards.single()
+            assertEquals(listOf(CardInvoice(YearMonth.of(2027, 3), 25_000)), cardAfterFirst.invoices)
+            assertEquals(25_000L, cardAfterFirst.balance)
+            assertEquals(25_000L, cardAfterFirst.minPayment)
+            assertEquals(LocalDate.of(2027, 3, 10), cardAfterFirst.dueDate)
+            val firstPayment = afterFirst.payments.single()
+            assertEquals(10_000L, firstPayment.amount)
+            assertEquals(LocalDate.of(2027, 1, 10), firstPayment.dueDate)
+            assertEquals(10_000L, firstPayment.principalPaid)
+
+            repository.markPaid(updated.key, LocalDate.of(2027, 1, 10), LocalDate.of(2027, 1, 6))
+            assertEquals(1, repository.load().payments.size)
+
+            repository.markPaid(cardAfterFirst.key, LocalDate.of(2027, 3, 10), LocalDate.of(2027, 3, 8))
+            val afterSecond = repository.load()
+            val paidCard = afterSecond.cards.single()
+            assertTrue(paidCard.invoices.isEmpty())
+            assertEquals(0L, paidCard.balance)
+            assertEquals(0L, paidCard.minPayment)
+            assertEquals(LocalDate.of(2027, 3, 10), paidCard.dueDate)
+            assertEquals(listOf(10_000L, 25_000L), afterSecond.payments.sortedBy { it.dueDate }.map { it.amount })
+
+            repository.markPaid(paidCard.key, LocalDate.of(2027, 3, 10), LocalDate.of(2027, 3, 9))
+            assertEquals(2, repository.load().payments.size)
+        } finally {
+            database.close()
+        }
+
+        val reopened = clearlyDatabase(path)
+        try {
+            val portfolio = RoomFinanceRepository(reopened).load()
+            val card = portfolio.cards.single()
+            assertEquals(20, card.closingDay)
+            assertEquals(10, card.dueDay)
+            assertTrue(card.invoices.isEmpty())
+            assertEquals(0L, card.balance)
+            assertEquals(0L, card.minPayment)
+            assertEquals(LocalDate.of(2027, 3, 10), card.dueDate)
+            assertEquals(listOf(10_000L,25_000L), portfolio.payments.sortedBy { it.dueDate }.map { it.amount })
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun updateCardInvoicesChecksVersionAndRejectsPaidMonths() = runBlocking {
+        val path = temporaryFolder.root.toPath().resolve("card-invoices-update.db")
+        val database = clearlyDatabase(path)
+        try {
+            val repository = RoomFinanceRepository(database)
+            repository.add(CreditCard(
+                name = "Cartão principal",
+                network = "Visa",
+                last4 = "4820",
+                balance = 12_345,
+                limit = 100_000,
+                minPayment = 1_000,
+                dueDate = LocalDate.of(2027, 1, 10),
+                apr = 0.0,
+                bank = "Banco Teste",
+            ))
+            val initial = repository.load().cards.single()
+            repository.updateCardInvoices(
+                initial,
+                closingDay = 20,
+                dueDay = 10,
+                invoices = listOf(
+                    CardInvoice(YearMonth.of(2027, 1), 10_000),
+                    CardInvoice(YearMonth.of(2027, 2), 20_000),
+                ),
+            )
+            val withTwoInvoices = repository.load().cards.single()
+            repository.markPaid(withTwoInvoices.key, LocalDate.of(2027, 1, 10), LocalDate.of(2027, 1, 9))
+            val current = repository.load().cards.single()
+
+            var rejected = false
+            try {
+                repository.updateCardInvoices(
+                    withTwoInvoices,
+                    closingDay = 20,
+                    dueDay = 10,
+                    invoices = listOf(CardInvoice(YearMonth.of(2027, 2), 15_000)),
+                )
+            } catch (_: IllegalStateException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+            assertEquals(current, repository.load().cards.single())
+
+            rejected = false
+            try {
+                repository.updateCardInvoices(
+                    current,
+                    closingDay = 20,
+                    dueDay = 10,
+                    invoices = listOf(
+                        CardInvoice(YearMonth.of(2027, 1), 5_000),
+                        CardInvoice(YearMonth.of(2027, 2), 15_000),
+                    ),
+                )
+            } catch (_: IllegalStateException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+            assertEquals(current, repository.load().cards.single())
+
+            repository.updateCardInvoices(
+                current,
+                closingDay = 15,
+                dueDay = 25,
+                invoices = listOf(
+                    CardInvoice(YearMonth.of(2027, 2), 15_000),
+                    CardInvoice(YearMonth.of(2027, 4), 30_000),
+                ),
+            )
+            val updated = repository.load().cards.single()
+            assertEquals(15, updated.closingDay)
+            assertEquals(25, updated.dueDay)
+            assertEquals(
+                listOf(
+                    CardInvoice(YearMonth.of(2027, 2), 15_000),
+                    CardInvoice(YearMonth.of(2027, 4), 30_000),
+                ),
+                updated.invoices,
+            )
+            assertEquals(45_000L, updated.balance)
+            assertEquals(15_000L, updated.minPayment)
+            assertEquals(LocalDate.of(2027, 2, 25), updated.dueDate)
+            assertEquals(1, repository.load().payments.size)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun migratesVersion5DatabasePreservingLegacyCardsAndRules() = runBlocking {
+        val path = temporaryFolder.root.toPath().resolve("legacy-v5.db")
+        val dueDate = LocalDate.of(2027, 8, 10)
+        createVersion5Database(path, dueDate)
+
+        val migrated = clearlyDatabase(path)
+        try {
+            val repository = RoomFinanceRepository(migrated)
+            val legacy = repository.load().cards.single()
+            assertNull(legacy.closingDay)
+            assertTrue(legacy.invoices.isEmpty())
+            assertEquals("Cartão legado", legacy.name)
+            assertEquals(20_000L, legacy.balance)
+            assertEquals(2_000L, legacy.minPayment)
+            assertEquals(dueDate, legacy.dueDate)
+            assertEquals("Banco Legado", legacy.bank)
+
+            repository.markPaid(legacy.key, dueDate, dueDate)
+            val afterPayment = repository.load()
+            val paidCard = afterPayment.cards.single()
+            assertEquals(18_000L, paidCard.balance)
+            assertEquals(LocalDate.of(2027, 9, 10), paidCard.dueDate)
+            assertNull(paidCard.closingDay)
+            assertTrue(paidCard.invoices.isEmpty())
+            assertEquals(2_000L, afterPayment.payments.single().amount)
+        } finally {
+            migrated.close()
+        }
+
+        val reopened = clearlyDatabase(path)
+        try {
+            val portfolio = RoomFinanceRepository(reopened).load()
+            val card = portfolio.cards.single()
+            assertNull(card.closingDay)
+            assertTrue(card.invoices.isEmpty())
+            assertEquals(18_000L, card.balance)
+            assertEquals(LocalDate.of(2027, 9, 10), card.dueDate)
+            assertEquals(1, portfolio.payments.size)
+        } finally {
+            reopened.close()
+        }
+    }
+
     private fun createVersion3Database(path: Path, dueDate: LocalDate) {
         val connection = BundledSQLiteDriver().open(path.toString())
         try {
@@ -878,6 +1145,25 @@ class DesktopDatabaseIntegrationTest {
                 "INSERT INTO cards (id, name, network, last4, balance, creditLimit, minPayment, dueDate, apr, dueDay, muted, trackedSince) VALUES (1, 'Cartão legado', 'Visa', '1234', 20000, 100000, 2000, ${dueDate.toEpochDay()}, 10.0, 10, 0, NULL)",
                 "INSERT INTO payments (id, sourceType, sourceId, amount, date, dueDate, principalPaid, method, cardId) VALUES (1, 'LOAN', 1, 5000, ${dueDate.toEpochDay()}, ${dueDate.toEpochDay()}, 4500, NULL, NULL)",
                 "PRAGMA user_version = 4",
+            ).forEach { connection.execSQL(it) }
+        } finally {
+            connection.close()
+        }
+    }
+
+    private fun createVersion5Database(path: Path, dueDate: LocalDate) {
+        val connection = BundledSQLiteDriver().open(path.toString())
+        try {
+            listOf(
+                "CREATE TABLE IF NOT EXISTS `loans` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `principal` INTEGER NOT NULL, `remaining` INTEGER NOT NULL, `apr` REAL NOT NULL, `monthlyPayment` INTEGER NOT NULL, `dueDay` INTEGER NOT NULL, `termMonthsLeft` INTEGER NOT NULL, `autopay` INTEGER NOT NULL, `dueDate` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `trackedSince` INTEGER, `totalInstallments` INTEGER, `bank` TEXT)",
+                "CREATE TABLE IF NOT EXISTS `cards` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `network` TEXT NOT NULL, `last4` TEXT NOT NULL, `balance` INTEGER NOT NULL, `creditLimit` INTEGER NOT NULL, `minPayment` INTEGER NOT NULL, `dueDate` INTEGER NOT NULL, `apr` REAL NOT NULL, `dueDay` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `trackedSince` INTEGER, `bank` TEXT)",
+                "CREATE TABLE IF NOT EXISTS `recurring` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `category` TEXT NOT NULL, `amount` INTEGER NOT NULL, `frequency` TEXT NOT NULL, `nextDueDate` INTEGER NOT NULL, `active` INTEGER NOT NULL, `anchorDay` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `amountMode` TEXT NOT NULL DEFAULT 'FIXED', `confirmedAmount` INTEGER)",
+                "CREATE TABLE IF NOT EXISTS `payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourceType` TEXT NOT NULL, `sourceId` INTEGER NOT NULL, `amount` INTEGER NOT NULL, `date` INTEGER NOT NULL, `dueDate` INTEGER NOT NULL, `principalPaid` INTEGER NOT NULL, `method` TEXT, `cardId` INTEGER)",
+                "CREATE TABLE IF NOT EXISTS `setup` (`id` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3e0111e2eb2300846299ee870df2aef6')",
+                "INSERT INTO cards (id, name, network, last4, balance, creditLimit, minPayment, dueDate, apr, dueDay, muted, trackedSince, bank) VALUES (1, 'Cartão legado', 'Visa', '1234', 20000, 100000, 2000, ${dueDate.toEpochDay()}, 10.0, 10, 0, NULL, 'Banco Legado')",
+                "PRAGMA user_version = 5",
             ).forEach { connection.execSQL(it) }
         } finally {
             connection.close()

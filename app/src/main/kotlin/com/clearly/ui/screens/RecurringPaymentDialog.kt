@@ -170,7 +170,7 @@ fun RecurringPaymentDialog(
                             FilterChip(
                                 selected = cardId == card.id,
                                 onClick = { cardId = card.id },
-                                label = { Text("${card.name} •••• ${card.last4}") },
+                                label = { Text(card.nameWithIdentifier()) },
                                 enabled = !saving,
                             )
                         }

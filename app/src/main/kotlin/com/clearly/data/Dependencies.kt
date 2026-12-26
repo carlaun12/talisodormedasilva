@@ -28,4 +28,10 @@ abstract class RepositoryModule {
 
 internal fun clearlyDatabaseBuilder(context: Context, name: String) =
     Room.databaseBuilder(context, ClearlyDatabase::class.java, name)
-        .addMigrations(recurringAmountMigration, paymentMethodMigration, loanInstallmentsMigration, issuerBankMigration)
+        .addMigrations(
+            recurringAmountMigration,
+            paymentMethodMigration,
+            loanInstallmentsMigration,
+            issuerBankMigration,
+            cardInvoicesMigration,
+        )

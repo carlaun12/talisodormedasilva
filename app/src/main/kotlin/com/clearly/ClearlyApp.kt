@@ -62,6 +62,7 @@ import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.screens.AddItemSheet
 import com.clearly.ui.screens.BankDialog
+import com.clearly.ui.screens.CardInvoiceDialog
 import com.clearly.ui.screens.CardsUnavailableNotice
 import com.clearly.ui.screens.CategoryScreen
 import com.clearly.ui.screens.ContentMessage
@@ -76,6 +77,7 @@ import com.clearly.ui.screens.TimelineScreen
 import com.clearly.ui.theme.ClearlyTheme
 import com.clearly.ui.theme.ClearlyThemeMode
 import java.time.LocalDate
+import java.time.YearMonth
 
 private const val TIMELINE = "timeline"
 private const val PAYOFF = "payoff"
@@ -105,6 +107,7 @@ fun ClearlyApp(
     var renameLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteLoanRequest by remember { mutableStateOf<Pair<Loan, Int>?>(null) }
     var bankKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var invoiceCardId by rememberSaveable { mutableStateOf<Long?>(null) }
     var paymentToRemoveId by rememberSaveable { mutableStateOf<Long?>(null) }
     val ready = state.content as? PortfolioContent.Ready
     val sourceToPay = ready?.portfolio?.sources?.find {
@@ -116,16 +119,20 @@ fun ClearlyApp(
     val bankSource = ready?.portfolio?.sources?.find {
         keyString(it) == bankKey && (it is Loan || it is CreditCard) && !isCardManagementBlocked(it)
     }
+    val invoiceCard = ready?.portfolio?.cards?.find {
+        it.id == invoiceCardId && !isCardManagementBlocked(it)
+    }
     val suggestedBanks = bankSuggestions(ready?.portfolio)
     val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
 
     LaunchedEffect(
-        state.actionMessage, formType, renameLoanId, deleteLoanRequest, bankKey, paymentToRemove, databaseDialog,
+        state.actionMessage, formType, renameLoanId, deleteLoanRequest, bankKey, invoiceCardId,
+        paymentToRemove, databaseDialog,
     ) {
         val message = state.actionMessage ?: return@LaunchedEffect
         if (formType == null && renameLoanId == null && deleteLoanRequest == null && bankKey == null &&
-            paymentToRemove == null && !databaseDialog) {
+            invoiceCardId == null && paymentToRemove == null && !databaseDialog) {
             snackbar.showSnackbar(message)
             controller.dismissMessage()
         }
@@ -261,6 +268,12 @@ fun ClearlyApp(
                                             controller.dismissMessage()
                                             paymentToRemoveId = payment.id
                                         },
+                                        onEditInvoices = {
+                                            if (!isCardManagementBlocked(source)) {
+                                                controller.dismissMessage()
+                                                invoiceCardId = source.id
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -290,7 +303,37 @@ fun ClearlyApp(
                 recurringToEdit = recurringToEdit,
                 lastPaidDueDate = lastPaidDueDate,
                 bankSuggestions = suggestedBanks,
+                today = ready?.today ?: LocalDate.now(),
             )
+        }
+        if (invoiceCard != null) {
+            val payments = ready?.portfolio?.payments.orEmpty()
+            key(invoiceCard) {
+                val paidMonths = remember(invoiceCard.id, payments) {
+                    payments.asSequence()
+                        .filter { it.sourceType == SourceType.CARD && it.sourceId == invoiceCard.id }
+                        .map { YearMonth.from(it.dueDate) }
+                        .toSet()
+                }
+                CardInvoiceDialog(
+                    card = invoiceCard,
+                    today = ready?.today ?: LocalDate.now(),
+                    paidMonths = paidMonths,
+                    saving = state.saving,
+                    error = state.actionMessage,
+                    onDismiss = {
+                        if (!state.saving) {
+                            invoiceCardId = null
+                            controller.dismissMessage()
+                        }
+                    },
+                    onSave = { closingDay, dueDay, invoices ->
+                        controller.updateCardInvoices(invoiceCard, closingDay, dueDay, invoices) {
+                            invoiceCardId = null
+                        }
+                    },
+                )
+            }
         }
         if (sourceToPay != null && sourceToPay.canRecordPayment) {
             if (sourceToPay is RecurringExpense) {
