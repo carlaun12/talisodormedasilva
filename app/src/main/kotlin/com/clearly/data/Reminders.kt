@@ -43,7 +43,13 @@ private const val SOURCE_ID = "source-id"
 private const val DUE_DAY = "due-day"
 private const val LEAD_DAYS = "lead-days"
 
+private fun sourceKeyTag(key: SourceKey): String = "source:${key.type.name}:${key.id}"
+
 class ReminderScheduler @Inject constructor(@ApplicationContext private val context: Context) {
+    fun cancel(key: SourceKey) {
+        WorkManager.getInstance(context).cancelAllWorkByTag(sourceKeyTag(key))
+    }
+
     fun refresh() {
         val work = WorkManager.getInstance(context)
         work.enqueueUniquePeriodicWork(
@@ -86,6 +92,7 @@ class ScheduleReminderWorker @AssistedInject constructor(
         val delay = Duration.between(now, scheduled).toMillis().coerceAtLeast(0)
         val request = OneTimeWorkRequestBuilder<PaymentReminderWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .addTag(sourceKeyTag(payment.source))
             .setInputData(workDataOf(
                 SOURCE_TYPE to payment.source.type.name, SOURCE_ID to payment.source.id,
                 DUE_DAY to payment.date.toEpochDay(), LEAD_DAYS to daysBefore,

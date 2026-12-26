@@ -14,7 +14,11 @@ import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
 import com.clearly.domain.canRecordPayment
 import com.clearly.domain.canReopenAfterRemoving
+import com.clearly.domain.normalizeBank
+import com.clearly.domain.normalizedName
 import com.clearly.domain.onDay
+import com.clearly.domain.validateBank
+import com.clearly.domain.validateName
 import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
@@ -54,10 +58,50 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
     override suspend fun add(source: FinancialSource) {
         val today = LocalDate.now()
         insert(when (source) {
-            is Loan -> source.copy(trackedSince = today)
-            is CreditCard -> source.copy(trackedSince = today)
+            is Loan -> source.copy(bank = requireUsableBank(source.bank), trackedSince = today)
+            is CreditCard -> source.copy(bank = requireUsableBank(source.bank), trackedSince = today)
             is RecurringExpense -> source
         })
+    }
+
+    override suspend fun setBank(key: SourceKey, bank: String) {
+        require(key.type != SourceType.RECURRING) { "Bancos só se aplicam a empréstimos e cartões." }
+        val error = validateBank(bank)
+        require(error == null) { error.orEmpty() }
+        val normalized = normalizeBank(bank)
+        database.withTransaction {
+            when (key.type) {
+                SourceType.LOAN -> check(dao.updateLoanBank(key.id, normalized) == 1) { "Empréstimo não encontrado." }
+                SourceType.CARD -> check(dao.updateCardBank(key.id, normalized) == 1) { "Cartão não encontrado." }
+                SourceType.RECURRING -> error("Bancos só se aplicam a empréstimos e cartões.")
+            }
+        }
+    }
+
+    private fun requireUsableBank(bank: String?): String {
+        val value = bank.orEmpty()
+        val error = validateBank(value)
+        require(error == null) { error.orEmpty() }
+        return normalizeBank(value)
+    }
+
+    override suspend fun renameLoan(id: Long, name: String) {
+        val nameError = validateName(name)
+        require(nameError == null) { nameError.orEmpty() }
+        val normalized = normalizedName(name)
+        database.withTransaction {
+            check(dao.updateLoanName(id, normalized) == 1) { "Empréstimo não encontrado." }
+        }
+    }
+
+    override suspend fun deleteLoan(expected: Loan, expectedPaymentCount: Int) {
+        database.withTransaction {
+            check(dao.loan(expected.id)?.toModel() == expected) { "Empréstimo foi alterado." }
+            check(dao.deleteLoan(expected.id) == 1) { "Empréstimo não encontrado." }
+            check(dao.deleteLoanPayments(expected.id) == expectedPaymentCount) {
+                "Não foi possível excluir todos os pagamentos do empréstimo."
+            }
+        }
     }
 
     override suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense) {

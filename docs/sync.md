@@ -58,18 +58,24 @@ para que validação, hash e contagem enxerguem um estado consistente, mesmo com
 escritores concorrentes, e confere:
 
 - `PRAGMA quick_check` igual a `ok`;
-- `PRAGMA user_version` igual a 3 ou 4;
+- `PRAGMA user_version` igual a 3, 4 ou 5;
 - `room_master_table` com o `identityHash` do schema Room correspondente ao app
-  (versão 3 ou 4);
+  (versão 3, 4 ou 5);
 - colunas de `loans`, `cards`, `recurring`, `payments` e `setup` conforme
-  `app/schemas/com.clearly.data.ClearlyDatabase/3.json` ou `4.json`.
+  `app/schemas/com.clearly.data.ClearlyDatabase/3.json`, `4.json` ou `5.json`.
 
 A versão 4 acrescenta apenas a coluna anulável `loans.totalInstallments`;
 empréstimos antigos permanecem válidos com `NULL` e mantêm o comportamento
-legado. Bancos v3 continuam aceitos. Enquanto nenhum empréstimo tiver
-`totalInstallments` preenchido, um banco v4 usa o hash lógico v3 para permitir
-a atualização dos dois apps sem conflito; um baseline v3 é aceito após o
-upgrade e passa a ser gravado como v4.
+legado. A versão 5 acrescenta a coluna anulável `bank` ao final de `loans` e
+`cards`; registros antigos permanecem válidos sem banco. Bancos v3 e v4
+continuam aceitos.
+
+Hashes e baselines oficiais v3 e v4 são preservados no upgrade: um banco v5 sem
+nenhum `bank` preenchido em `loans` ou `cards` usa o hash lógico v4; se também
+não houver `totalInstallments` preenchido, usa o hash v3. Quando qualquer
+`bank` estiver preenchido em qualquer uma dessas tabelas, o hash v5 completo é
+usado, incluindo `bank`. Um baseline v3 ou v4 é aceito após o upgrade e passa a
+ser gravado como v5.
 
 O hash lógico é calculado com SHA-256 sobre as linhas ordenadas dessas cinco
 tabelas, incluindo os nomes das tabelas, colunas e valores com distinção de tipo
@@ -129,5 +135,6 @@ Cobrem descoberta USB/mDNS e conferência de serial, validação de schema e
 rollback, concorrência de transação e lock de instância, além de limpeza de
 temporários e sidecars WAL, `setup` ignorado no vazio, visão consistente na
 inspeção, edição concorrente pós-commit sem restauração, baseline já correto
-sem regravação, sincronização de `totalInstallments`, transição v3/v4 com
-baseline v3 e divergência de versões sem gravação.
+sem regravação, sincronização de `totalInstallments` e `bank` nas duas
+direções, transições v3/v4/v5 com baselines oficiais anteriores e projeção de
+hash sem bancos, e divergência de versões sem gravação.

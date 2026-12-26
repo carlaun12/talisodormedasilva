@@ -8,11 +8,13 @@ import com.clearly.domain.FinancialSource
 import com.clearly.domain.GetDueThisMonth
 import com.clearly.domain.GetTotalOwed
 import com.clearly.domain.GetUpcomingPayments
+import com.clearly.domain.Loan
 import com.clearly.domain.MarkPaid
 import com.clearly.domain.Payment
 import com.clearly.domain.PaymentMethod
 import com.clearly.domain.Portfolio
 import com.clearly.domain.RecurringExpense
+import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
 import com.clearly.domain.ToggleRecurring
 import com.clearly.domain.UpcomingPayment
@@ -72,6 +74,7 @@ class ClearlyController(
     private val writeTheme: (ClearlyThemeMode) -> Unit = {},
     private val onRefreshReminders: () -> Unit = {},
     private val onRefreshMirror: suspend () -> Boolean = { true },
+    private val onLoanDeleted: (SourceKey) -> Unit = {},
 ) {
     private val theme = MutableStateFlow(readTheme() ?: ClearlyThemeMode.SYSTEM)
     private val refresh = MutableStateFlow(0)
@@ -107,6 +110,31 @@ class ClearlyController(
     fun add(source: FinancialSource, onSuccess: () -> Unit) = update("Item adicionado", onSuccess) {
         repository.add(source)
     }
+
+    fun renameLoan(loan: Loan, name: String, onSuccess: () -> Unit) =
+        update("Empréstimo renomeado", onSuccess) {
+            repository.renameLoan(loan.id, name)
+        }
+
+    fun deleteLoan(loan: Loan, paymentCount: Int, onSuccess: () -> Unit) =
+        update(
+            message = "Empréstimo excluído",
+            onSuccess = {
+                onLoanDeleted(loan.key)
+                onSuccess()
+            },
+            failureMessage = "Não foi possível excluir o empréstimo. Reabra a confirmação e tente novamente.",
+        ) {
+            repository.deleteLoan(loan, paymentCount)
+        }
+
+    fun setBank(source: FinancialSource, bank: String, onSuccess: () -> Unit = {}) =
+        setBank(source.key, bank, onSuccess)
+
+    fun setBank(key: SourceKey, bank: String, onSuccess: () -> Unit = {}) =
+        update("Banco atualizado", onSuccess) {
+            repository.setBank(key, bank)
+        }
 
     fun editRecurring(original: RecurringExpense, edited: RecurringExpense, onSuccess: () -> Unit) =
         update("Recorrência atualizada", onSuccess) {

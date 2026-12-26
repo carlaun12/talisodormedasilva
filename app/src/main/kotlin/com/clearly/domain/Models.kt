@@ -31,7 +31,34 @@ sealed interface FinancialSource {
     val key: SourceKey
 }
 
-private val automaticFirstDueSuffix = Regex(" · 1º vencimento \\d{2}/\\d{2}/\\d{4}$")
+const val MaxNameLength = 80
+const val MaxBankLength = 80
+private val repeatedWhitespace = Regex("\\s+")
+
+fun normalizeBank(value: String): String = value.trim().replace(repeatedWhitespace, " ")
+
+fun validateBank(value: String): String? {
+    val normalized = normalizeBank(value)
+    return when {
+        normalized.isEmpty() -> "Campo obrigatório"
+        normalized.length > MaxBankLength -> "Informe no máximo $MaxBankLength caracteres."
+        else -> null
+    }
+}
+
+fun validateName(value: String): String? {
+    val trimmed = value.trim()
+    return when {
+        trimmed.isEmpty() -> "Campo obrigatório"
+        trimmed.length > MaxNameLength -> "Informe no máximo $MaxNameLength caracteres."
+        else -> null
+    }
+}
+
+fun normalizedName(value: String): String = value.trim()
+
+private val legacyAutomaticLoanName =
+    Regex("^(Parcelado de R\\$ [\\d.]+,\\d{2}) · 1º vencimento \\d{2}/\\d{2}/\\d{4}$")
 
 // Monetary amounts are represented as integer Brazilian centavos. APR is an annual percentage.
 data class Loan(
@@ -49,6 +76,7 @@ data class Loan(
     override val muted: Boolean = false,
     val trackedSince: LocalDate? = null,
     val totalInstallments: Int? = null,
+    val bank: String? = null,
 ) : FinancialSource {
     override val amountDue get() = minOf(monthlyPayment, remaining + monthlyInterest(remaining, apr))
     override val key get() = SourceKey(SourceType.LOAN, id)
@@ -58,7 +86,9 @@ data class Loan(
         YearMonth.from(dueDate).minusMonths(paid.toLong()).onDay(dueDay)
     }
     val displayName: String
-        get() = if ((paidInstallments ?: 0) > 1) name.replace(automaticFirstDueSuffix, "") else name
+        get() = if ((paidInstallments ?: 0) > 1) {
+            legacyAutomaticLoanName.matchEntire(name)?.groupValues?.get(1) ?: name
+        } else name
 
     fun principalPaid(): Long = (amountDue - monthlyInterest(remaining, apr)).coerceIn(0, remaining)
 }
@@ -76,6 +106,7 @@ data class CreditCard(
     val dueDay: Int = dueDate.dayOfMonth,
     override val muted: Boolean = false,
     val trackedSince: LocalDate? = null,
+    val bank: String? = null,
 ) : FinancialSource {
     override val amountDue get() = minOf(minPayment, balance)
     override val key get() = SourceKey(SourceType.CARD, id)

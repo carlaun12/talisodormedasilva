@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -17,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,15 +36,25 @@ import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
 import com.clearly.domain.Payment
 import com.clearly.domain.RecurringAmountMode
+import com.clearly.domain.MaxNameLength
 import com.clearly.domain.RecurringExpense
+import com.clearly.domain.SourceType
 import com.clearly.domain.canRecordPayment
 import com.clearly.domain.estimateAmount
+import com.clearly.domain.normalizeBank
+import com.clearly.domain.normalizedName
 import com.clearly.domain.projectPayment
+import com.clearly.domain.validateBank
+import com.clearly.domain.validateName
 import com.clearly.ui.PortfolioContent
+import com.clearly.ui.isCardManagementBlocked
+import com.clearly.ui.components.BankInput
 import com.clearly.ui.components.CreditCardTile
 import com.clearly.ui.components.LoanCard
 import com.clearly.ui.components.amountLabel
 import com.clearly.ui.components.aprLabel
+import com.clearly.ui.components.bankActionLabel
+import com.clearly.ui.components.bankLabel
 import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
@@ -63,11 +77,15 @@ fun DetailScreen(
     onToggle: (Boolean) -> Unit,
     onEditAmount: () -> Unit,
     onEditRecurring: () -> Unit,
+    onRenameLoan: () -> Unit,
+    onDeleteLoan: () -> Unit,
+    onEditBank: () -> Unit,
     onRemovePayment: (Payment) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val recurring = source as? RecurringExpense
     val variable = recurring?.amountMode?.let { it != RecurringAmountMode.FIXED } == true
+    val bank = sourceBank(source)
     ScreenColumn {
         SectionTitle(if (source is Loan) source.displayName else source.name)
         Surface(shape = MaterialTheme.shapes.large) {
@@ -94,10 +112,13 @@ fun DetailScreen(
                         "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
                             if (source.autopay) " · Débito automático" else ""
                     }
-                    is CreditCard -> "Saldo de ${money(source.balance)} · ${aprLabel(source.apr)} a.a."
+                    is CreditCard -> "Saldo de ${money(source.balance)}"
                     is RecurringExpense -> "${source.category} · ${source.frequency.label}"
                 }
                 Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (source is Loan || source is CreditCard) {
+                    Text(bankLabel(bank), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         if (source.canRecordPayment) {
@@ -114,6 +135,24 @@ fun DetailScreen(
         if (recurring != null) {
             OutlinedButton(onClick = onEditRecurring, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                 Text("Editar recorrência")
+            }
+        }
+        if (source is Loan) {
+            OutlinedButton(onClick = onRenameLoan, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text("Renomear empréstimo")
+            }
+            OutlinedButton(
+                onClick = onDeleteLoan,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("Excluir empréstimo")
+            }
+        }
+        if (source is Loan || source is CreditCard) {
+            OutlinedButton(onClick = onEditBank, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                Text(bankActionLabel(bank))
             }
         }
         Surface(shape = MaterialTheme.shapes.medium) {
@@ -133,14 +172,96 @@ fun DetailScreen(
             is CreditCard -> {
                 val usage = utilization(source)
                 Text("Uso do limite: ${percent(usage)}")
-                PayoffPanel(source.key.id, source.balance, source.apr, source.minPayment,
-                    maxOf(data.today, source.dueDate), payoff)
             }
             is RecurringExpense -> Unit
         }
         PaymentHistory(data.portfolio.payments.filter { it.key == source.key }, data.portfolio.cards, saving,
             onRemovePayment.takeIf { recurring != null })
     }
+}
+
+@Composable
+fun RenameLoanDialog(
+    loan: Loan,
+    saving: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var input by rememberSaveable { mutableStateOf(loan.displayName) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val validationError = if (submitted) validateName(input) else null
+    val showError = validationError != null || error != null
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Renomear empréstimo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(MaxNameLength) },
+                    enabled = !saving,
+                    label = { Text("Nome do empréstimo") },
+                    singleLine = true,
+                    isError = showError,
+                    supportingText = validationError?.let { { Text(it) } },
+                )
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                submitted = true
+                if (validateName(input) == null) onSave(normalizedName(input))
+            }, enabled = !saving) { Text(if (saving) "Salvando…" else "Salvar") }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+fun BankDialog(
+    source: FinancialSource,
+    suggestions: List<String>,
+    saving: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val currentBank = sourceBank(source)
+    var input by rememberSaveable { mutableStateOf(currentBank.orEmpty()) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val validationError = if (submitted) validateBank(input) else null
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(bankActionLabel(currentBank)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BankInput(
+                    value = input,
+                    onValueChange = { input = it },
+                    suggestions = suggestions,
+                    enabled = !saving,
+                    error = validationError,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                submitted = true
+                if (validateBank(input) == null) onSave(normalizeBank(input))
+            }, enabled = !saving) { Text(if (saving) "Salvando…" else "Salvar") }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("Cancelar") } },
+    )
+}
+
+private fun sourceBank(source: FinancialSource): String? = when (source) {
+    is Loan -> source.bank
+    is CreditCard -> source.bank
+    else -> null
 }
 
 @Composable
@@ -252,10 +373,18 @@ fun PayoffPlanScreen(
 ) {
     ScreenColumn {
         ContentMessage("Previsão de quitação das dívidas", overview)
-        Text("Abra um empréstimo ou cartão para ver como um valor extra por mês muda a previsão.")
+        Text(
+            if (isCardManagementBlocked(SourceType.CARD)) {
+                "Abra um empréstimo para ver como um valor extra por mês muda a previsão."
+            } else {
+                "Abra um empréstimo ou cartão para ver como um valor extra por mês muda a previsão."
+            },
+        )
         data.portfolio.loans.forEach { loan -> LoanCard(loan, { onOpen(loan) }, Modifier.fillMaxWidth()) }
-        data.portfolio.cards.forEach { card ->
-            CreditCardTile(card, utilization(card), { onOpen(card) }, Modifier.fillMaxWidth())
+        if (!isCardManagementBlocked(SourceType.CARD)) {
+            data.portfolio.cards.forEach { card ->
+                CreditCardTile(card, utilization(card), { onOpen(card) }, Modifier.fillMaxWidth())
+            }
         }
     }
 }

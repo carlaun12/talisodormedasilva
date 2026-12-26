@@ -17,13 +17,18 @@ internal fun demoPortfolio(today: LocalDate): Portfolio {
 
     return Portfolio(
         loans = listOf(
-            Loan(1, "Financiamento imobiliário", "Imobiliário", 6_257_576, 4_130_000, 3.8, 142_000, 1, 31, true, month.plusMonths(1).atDay(1)),
-            Loan(2, "Financiamento de veículo", "Veículo", 1_460_000, 510_000, 5.2, 38_600, 10, 14, false, due(10)),
-            Loan(3, "Financiamento estudantil", "Educação", 1_640_000, 1_125_000, 4.8, 21_200, 23, 60, false, due(23)),
+            Loan(1, "Financiamento imobiliário", "Imobiliário", 6_257_576, 4_130_000, 3.8, 142_000, 1, 31, true,
+                month.plusMonths(1).atDay(1), bank = "Banco Lírio"),
+            Loan(2, "Financiamento de veículo", "Veículo", 1_460_000, 510_000, 5.2, 38_600, 10, 14, false,
+                due(10), bank = "Cooperativa Horizonte"),
+            Loan(3, "Financiamento estudantil", "Educação", 1_640_000, 1_125_000, 4.8, 21_200, 23, 60, false,
+                due(23), bank = "Banco Aurora"),
         ),
         cards = listOf(
-            CreditCard(1, "Visa Sapphire", "Visa", "4820", 182_000, 650_000, 4_500, due(12), 20.0),
-            CreditCard(2, "Mastercard Cash", "Mastercard", "9034", 394_000, 500_000, 9_800, due(18), 24.0),
+            CreditCard(1, "Visa Sapphire", "Visa", "4820", 182_000, 650_000, 4_500, due(12), 20.0,
+                bank = "Banco Íris"),
+            CreditCard(2, "Mastercard Cash", "Mastercard", "9034", 394_000, 500_000, 9_800, due(18), 24.0,
+                bank = "Banco Solaris"),
         ),
         recurring = listOf(
             RecurringExpense(1, "Streaming", "Entretenimento", 2_499, Frequency.MONTHLY, today.plusDays(3), true),

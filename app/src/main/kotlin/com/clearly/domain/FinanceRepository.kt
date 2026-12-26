@@ -9,6 +9,9 @@ interface FinanceRepository {
     suspend fun load(): Portfolio
     suspend fun seedIfNeeded()
     suspend fun add(source: FinancialSource)
+    suspend fun renameLoan(id: Long, name: String)
+    suspend fun deleteLoan(expected: Loan, expectedPaymentCount: Int)
+    suspend fun setBank(key: SourceKey, bank: String)
     suspend fun updateRecurring(original: RecurringExpense, edited: RecurringExpense)
     suspend fun markPaid(
         key: SourceKey,

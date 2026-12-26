@@ -93,6 +93,22 @@ class InstallmentLoanTest {
     }
 
     @Test
+    fun usesTrimmedCustomNameAndDisplaysItExactlyEvenAfterTwoInstallmentsArePaid() {
+        val customName = "Carro · 1º vencimento 31/01/2027"
+        val loan = installmentLoan(
+            name = "  $customName  ",
+            received = 100_000,
+            payment = 10_000,
+            total = 3,
+            paid = 2,
+            firstDueDate = LocalDate.of(2027, 1, 31),
+        )
+
+        assertEquals(customName, loan.name)
+        assertEquals(customName, loan.displayName)
+    }
+
+    @Test
     fun hidesAutomaticFirstDueSuffixOnlyAfterMoreThanOneInstallmentIsPaid() {
         val first = LocalDate.of(2027, 1, 31)
         fun loan(total: Int, paid: Int) = installmentLoan(100_000, 10_000, total, paid, first)

@@ -41,6 +41,7 @@ class DesktopExternalChangeTest {
                     termMonthsLeft = 10,
                     autopay = false,
                     dueDate = LocalDate.now().plusDays(5),
+                    bank = "Banco Externo",
                 ))
                 val updated = withTimeout(5_000) { emissions.receive() }
                 assertTrue(updated.loans.any { it.name == "Externo" })

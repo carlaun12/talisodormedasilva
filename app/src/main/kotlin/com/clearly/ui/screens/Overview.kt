@@ -32,6 +32,7 @@ import com.clearly.domain.FinancialSource
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
 import com.clearly.ui.PortfolioContent
+import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.ClearlyIcon
 import com.clearly.ui.components.CreditCardTile
 import com.clearly.ui.components.DebtFreeCountdownCard
@@ -86,8 +87,12 @@ fun OverviewScreen(
                 data.portfolio.loans.forEach { LoanCard(it, { onOpen(it) }, Modifier.fillMaxWidth()) }
             }
             SourceType.CARD -> {
-                if (data.portfolio.cards.isEmpty()) EmptyCategory(selected, onAdd)
-                CardStrip(data.portfolio.cards, utilization, onOpen)
+                if (isCardManagementBlocked(SourceType.CARD)) {
+                    CardsUnavailableNotice()
+                } else {
+                    if (data.portfolio.cards.isEmpty()) EmptyCategory(selected, onAdd)
+                    CardStrip(data.portfolio.cards, utilization, onOpen)
+                }
             }
             SourceType.RECURRING -> {
                 if (data.portfolio.recurring.isEmpty()) EmptyCategory(selected, onAdd)
@@ -95,7 +100,8 @@ fun OverviewScreen(
             }
         }
 
-        if (selected != SourceType.CARD && data.portfolio.cards.isNotEmpty()) {
+        if (!isCardManagementBlocked(SourceType.CARD) && selected != SourceType.CARD &&
+            data.portfolio.cards.isNotEmpty()) {
             SectionTitle("Cartões de crédito")
             CardStrip(data.portfolio.cards, utilization, onOpen)
         }
@@ -119,7 +125,9 @@ fun CategoryScreen(
 ) {
     ScreenColumn {
         SectionTitle(if (type == SourceType.CARD) "Cartões de crédito" else type.label)
-        if (data.portfolio.sources.none { it.key.type == type }) {
+        if (isCardManagementBlocked(type)) {
+            CardsUnavailableNotice()
+        } else if (data.portfolio.sources.none { it.key.type == type }) {
             EmptyCategory(type, onAdd)
         } else when (type) {
             SourceType.LOAN -> data.portfolio.loans.forEach { LoanCard(it, { onOpen(it) }, Modifier.fillMaxWidth()) }

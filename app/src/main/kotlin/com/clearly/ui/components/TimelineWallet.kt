@@ -40,6 +40,7 @@ fun TimelineItem(
     onPay: (UpcomingPayment) -> Unit,
     canPay: (UpcomingPayment) -> Boolean,
     modifier: Modifier = Modifier,
+    canOpen: (UpcomingPayment) -> Boolean = { true },
 ) {
     val haptics = LocalHapticFeedback.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -55,7 +56,12 @@ fun TimelineItem(
                     Surface(Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.surface,
                         shape = MaterialTheme.shapes.medium) {
                         Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                            Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressable { onOpen(payment) }
+                            val openModifier = if (canOpen(payment)) {
+                                Modifier.pressable { onOpen(payment) }
+                            } else {
+                                Modifier
+                            }
+                            Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).then(openModifier)
                                 .padding(8.dp)) {
                                 Text(payment.name, style = MaterialTheme.typography.titleMedium)
                                 Text("${payment.source.type.singular} · ${payment.amountLabel()}",

@@ -53,6 +53,7 @@ class ClearlyViewModel @Inject constructor(
         writeTheme = { mode -> preferences.edit().putString("theme", mode.name).apply() },
         onRefreshReminders = reminders::refresh,
         onRefreshMirror = { databaseStorage.refreshMirror() },
+        onLoanDeleted = reminders::cancel,
     )
 
     val storageState = databaseStorage.state

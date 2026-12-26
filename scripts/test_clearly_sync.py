@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import clearly_sync as sync  # noqa: E402
 
 SCHEMA = sync.load_schema()
+SCHEMA_V4 = sync.load_schema(version=4)
 SCHEMA_V3 = sync.load_schema(version=3)
 REMOTE_PATTERN = re.compile(r"cache/clearly-sync-[0-9a-f]+\.db")
 
@@ -28,6 +29,8 @@ def sample_rows(
     recurring_amount=100,
     payment_amount=50,
     total_installments=None,
+    loan_bank=None,
+    card_bank=None,
 ):
     loan = {
         "id": 1,
@@ -46,24 +49,27 @@ def sample_rows(
     }
     if total_installments is not None:
         loan["totalInstallments"] = total_installments
+    if loan_bank is not None:
+        loan["bank"] = loan_bank
+    card = {
+        "id": 1,
+        "name": "Cartão",
+        "network": "VISA",
+        "last4": "1234",
+        "balance": card_balance,
+        "creditLimit": 2000,
+        "minPayment": 50,
+        "dueDate": 20010,
+        "apr": 0.1,
+        "dueDay": 5,
+        "muted": 0,
+        "trackedSince": None,
+    }
+    if card_bank is not None:
+        card["bank"] = card_bank
     return {
         "loans": [loan],
-        "cards": [
-            {
-                "id": 1,
-                "name": "Cartão",
-                "network": "VISA",
-                "last4": "1234",
-                "balance": card_balance,
-                "creditLimit": 2000,
-                "minPayment": 50,
-                "dueDate": 20010,
-                "apr": 0.1,
-                "dueDay": 5,
-                "muted": 0,
-                "trackedSince": None,
-            }
-        ],
+        "cards": [card],
         "recurring": [
             {
                 "id": 1,
@@ -170,6 +176,16 @@ def loan_total_installments(path):
     conn = sqlite3.connect(str(path))
     try:
         return conn.execute("SELECT totalInstallments FROM loans WHERE id = 1").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def bank_value(path, table):
+    conn = sqlite3.connect(str(path))
+    try:
+        return conn.execute(
+            f"SELECT bank FROM {sync.quote_ident(table)} WHERE id = 1"
+        ).fetchone()[0]
     finally:
         conn.close()
 
@@ -429,6 +445,44 @@ class LogicalHashTest(TempDirTest):
         first = make_db(self.root / "a.db", sample_rows(loan_remaining=900))
         second = make_db(self.root / "b.db", sample_rows(loan_remaining=800))
         self.assertNotEqual(db_info(first).logical_hash, db_info(second).logical_hash)
+
+    def test_v5_projects_hash_without_banks_to_v4_then_v3(self):
+        rows_v4 = sample_rows(total_installments=12)
+        v4 = make_db(self.root / "v4.db", rows_v4, schema=SCHEMA_V4)
+        v5_with_installments = make_db(
+            self.root / "v5-installments.db", rows_v4, schema=SCHEMA
+        )
+        self.assertEqual(
+            db_info(v4, SCHEMA_V4).logical_hash,
+            db_info(v5_with_installments).logical_hash,
+        )
+
+        rows_v3 = sample_rows()
+        v3 = make_db(self.root / "v3.db", rows_v3, schema=SCHEMA_V3)
+        v5 = make_db(self.root / "v5.db", rows_v3, schema=SCHEMA)
+        self.assertEqual(db_info(v3, SCHEMA_V3).logical_hash, db_info(v5).logical_hash)
+
+        v5_with_bank = make_db(
+            self.root / "v5-bank.db", sample_rows(loan_bank="Nubank"), schema=SCHEMA
+        )
+        self.assertNotEqual(
+            db_info(v5).logical_hash, db_info(v5_with_bank).logical_hash
+        )
+
+    def test_bank_in_any_table_changes_hash(self):
+        base = make_db(self.root / "base.db", sample_rows(), schema=SCHEMA)
+        loan_bank = make_db(
+            self.root / "loan-bank.db", sample_rows(loan_bank="Nubank"), schema=SCHEMA
+        )
+        card_bank = make_db(
+            self.root / "card-bank.db", sample_rows(card_bank="Itaú"), schema=SCHEMA
+        )
+        hashes = {
+            db_info(base).logical_hash,
+            db_info(loan_bank).logical_hash,
+            db_info(card_bank).logical_hash,
+        }
+        self.assertEqual(len(hashes), 3)
 
 
 class LocalApplyTest(TempDirTest):
@@ -725,13 +779,72 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 4)
+        self.assertEqual(baseline.schema_version, 5)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
 
         make_db(self.android, sample_rows(total_installments=10))
         result, _ = self.run_sync()
         self.assertEqual(result, "android-para-linux")
         self.assertEqual(10, loan_total_installments(self.paths.local_db))
+
+    def test_upgrade_from_v4_to_v5_preserves_hash_and_accepts_v4_baseline(self):
+        make_db(self.android, sample_rows(total_installments=12), schema=SCHEMA_V4)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(4, sync.read_user_version(self.paths.local_db))
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA_V4)
+        self.assertEqual(baseline.schema_version, 4)
+        self.assertEqual(baseline.identity_hash, SCHEMA_V4.identity_hash)
+        v4_hash = baseline.android_hash
+        self.assertEqual(
+            v4_hash, db_info(self.paths.local_db, SCHEMA_V4).logical_hash
+        )
+
+        make_db(self.android, sample_rows(total_installments=12), schema=SCHEMA)
+        make_db(self.paths.local_db, sample_rows(total_installments=12), schema=SCHEMA)
+        self.assertEqual(v4_hash, db_info(self.android).logical_hash)
+        self.assertEqual(v4_hash, db_info(self.paths.local_db).logical_hash)
+
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.schema_version, 5)
+        self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
+        self.assertEqual(baseline.android_hash, v4_hash)
+
+    def test_syncs_banks_both_directions(self):
+        make_db(
+            self.android,
+            sample_rows(total_installments=12, loan_bank="Nubank", card_bank="Itaú"),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual("Nubank", bank_value(self.paths.local_db, "loans"))
+        self.assertEqual("Itaú", bank_value(self.paths.local_db, "cards"))
+
+        make_db(
+            self.android,
+            sample_rows(
+                total_installments=12, loan_bank="Santander", card_bank="Bradesco"
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual("Santander", bank_value(self.paths.local_db, "loans"))
+        self.assertEqual("Bradesco", bank_value(self.paths.local_db, "cards"))
+
+        make_db(
+            self.paths.local_db,
+            sample_rows(
+                total_installments=12,
+                loan_bank="Banco do Brasil",
+                card_bank="Caixa",
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "linux-para-android")
+        self.assertEqual("Banco do Brasil", bank_value(self.android, "loans"))
+        self.assertEqual("Caixa", bank_value(self.android, "cards"))
 
     def test_syncs_v3_databases_without_upgrading_them(self):
         make_db(self.android, sample_rows(loan_remaining=800), schema=SCHEMA_V3)

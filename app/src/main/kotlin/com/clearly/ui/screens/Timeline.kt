@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.SourceType
 import com.clearly.ui.PortfolioContent
+import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.FilterChips
 import com.clearly.ui.components.TimelineItem
 import com.clearly.ui.components.WeekStrip
@@ -49,9 +50,17 @@ fun TimelineScreen(data: PortfolioContent.Ready, onOpen: (FinancialSource) -> Un
         } else {
             payments.groupBy { it.date }.forEach { (date, items) ->
                 TimelineItem(date, items,
-                    onOpen = { sources[it.source]?.let(onOpen) },
-                    onPay = { sources[it.source]?.let(onPay) },
-                    canPay = { sources[it.source]?.dueDate == it.date },
+                    onOpen = { payment ->
+                        sources[payment.source]?.takeUnless { isCardManagementBlocked(it) }?.let(onOpen)
+                    },
+                    onPay = { payment ->
+                        sources[payment.source]?.takeUnless { isCardManagementBlocked(it) }?.let(onPay)
+                    },
+                    canOpen = { payment -> !isCardManagementBlocked(payment.source.type) },
+                    canPay = { payment ->
+                        !isCardManagementBlocked(payment.source.type) &&
+                            sources[payment.source]?.dueDate == payment.date
+                    },
                 )
             }
         }

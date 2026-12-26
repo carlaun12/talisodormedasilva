@@ -1,6 +1,7 @@
 package com.clearly.ui.screens
 
 import com.clearly.domain.SourceType
+import com.clearly.domain.validateBank
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,6 +10,8 @@ import org.junit.Test
 
 class AddItemSheetTest {
     private val validLoan = mapOf(
+        Field.LOAN_NAME.name to "Empréstimo pessoal",
+        Field.BANK.name to "Nubank",
         Field.RECEIVED.name to "1.234,56",
         Field.PAYMENT.name to "123,45",
         Field.TOTAL.name to "12",
@@ -16,14 +19,29 @@ class AddItemSheetTest {
         Field.FIRST_DUE.name to "15/01/2020",
     )
 
+    private val validCard = mapOf(
+        Field.NAME.name to "Cartão principal",
+        Field.BANK.name to "Itaú",
+        Field.LAST4.name to "1234",
+        Field.BALANCE.name to "100,00",
+        Field.LIMIT.name to "1.000,00",
+        Field.DUE.name to "15/01/2027",
+    )
+
     private fun validate(vararg overrides: Pair<Field, String>) = validateLoanForm(
         validLoan + overrides.associate { it.first.name to it.second },
     )
 
+    private fun validateCard(vararg overrides: Pair<Field, String>) = validateCardForm(
+        validCard + overrides.associate { it.first.name to it.second },
+    )
+
     @Test
-    fun loanFormHasExactlyTheFiveInstallmentFieldsInOrder() {
+    fun loanFormHasExactlyTheSevenInstallmentFieldsInOrder() {
         assertEquals(
             listOf(
+                "Nome do empréstimo",
+                "Banco",
                 "Valor recebido (R$)",
                 "Valor da parcela (R$)",
                 "Quantidade total de parcelas",
@@ -35,12 +53,88 @@ class AddItemSheetTest {
     }
 
     @Test
-    fun cardAndRecurringFormsKeepTheirFields() {
+    fun loanBankIsRequiredSecondFieldUpTo80CharactersAndTrimmed() {
+        assertEquals(Field.BANK, fields(SourceType.LOAN)[1])
+        assertEquals(validateBank(""), validate(Field.BANK to "").errors[Field.BANK])
+        assertEquals(validateBank("   "), validate(Field.BANK to "   ").errors[Field.BANK])
+        assertNull(validate(Field.BANK to "   ").loan)
+
+        val tooLong = validate(Field.BANK to "a".repeat(81))
+        assertEquals(validateBank("a".repeat(81)), tooLong.errors[Field.BANK])
+        assertNull(tooLong.loan)
+
+        val maximum = validate(Field.BANK to "a".repeat(80))
+        assertTrue(maximum.errors.isEmpty())
+        assertEquals("a".repeat(80), maximum.loan?.bank)
+
+        val trimmed = validate(Field.BANK to "  Nubank  ")
+        assertTrue(trimmed.errors.isEmpty())
+        assertEquals("Nubank", trimmed.loan?.bank)
+        assertEquals("Empréstimo pessoal", trimmed.loan?.name)
+    }
+
+    @Test
+    fun loanNameIsRequiredUpTo80CharactersAndTrimmed() {
+        assertEquals("Campo obrigatório", validate(Field.LOAN_NAME to "").errors[Field.LOAN_NAME])
+        assertEquals("Campo obrigatório", validate(Field.LOAN_NAME to "   ").errors[Field.LOAN_NAME])
+        assertNull(validate(Field.LOAN_NAME to "   ").loan)
+
+        val tooLong = validate(Field.LOAN_NAME to "a".repeat(81))
+        assertEquals("Informe no máximo 80 caracteres.", tooLong.errors[Field.LOAN_NAME])
+        assertNull(tooLong.loan)
+
+        val maximum = validate(Field.LOAN_NAME to "a".repeat(80))
+        assertTrue(maximum.errors.isEmpty())
+        assertEquals("a".repeat(80), maximum.loan?.name)
+
+        val trimmed = validate(Field.LOAN_NAME to "  Meu carro  ")
+        assertTrue(trimmed.errors.isEmpty())
+        assertEquals("Meu carro", trimmed.loan?.name)
+    }
+
+    @Test
+    fun cardFormHasOnlyTheSixFieldsWithBankSecond() {
+        assertEquals(Field.BANK, fields(SourceType.CARD)[1])
         assertEquals(
-            listOf("Nome", "Bandeira do cartão", "Quatro últimos dígitos", "Saldo (R$)", "Limite (R$)",
-                "Pagamento mínimo (R$)", "Juros anuais (%)", "Próximo vencimento (dd/mm/aaaa)"),
+            listOf("Nome", "Banco", "Quatro últimos dígitos", "Saldo (R$)", "Limite (R$)",
+                "Próximo vencimento (dd/mm/aaaa)"),
             fields(SourceType.CARD).map { it.title },
         )
+    }
+
+    @Test
+    fun cardBankIsRequiredUpTo80CharactersAndTrimmed() {
+        assertEquals(validateBank(""), validateCard(Field.BANK to "").errors[Field.BANK])
+        assertEquals(validateBank("   "), validateCard(Field.BANK to "   ").errors[Field.BANK])
+        assertNull(validateCard(Field.BANK to "").card)
+
+        val tooLong = validateCard(Field.BANK to "a".repeat(81))
+        assertEquals(validateBank("a".repeat(81)), tooLong.errors[Field.BANK])
+        assertNull(tooLong.card)
+
+        val maximum = validateCard(Field.BANK to "a".repeat(80))
+        assertTrue(maximum.errors.isEmpty())
+        assertEquals("a".repeat(80), maximum.card?.bank)
+
+        val trimmed = validateCard(Field.BANK to "  Itaú  ")
+        assertTrue(trimmed.errors.isEmpty())
+        assertEquals("Itaú", trimmed.card?.bank)
+        assertEquals("Cartão principal", trimmed.card?.name)
+    }
+
+    @Test
+    fun newCardUsesFullBalanceAsAmountDueWithCompatibilityDefaults() {
+        val card = validateCard().card
+        assertNotNull(card)
+        assertEquals(10_000L, card?.balance)
+        assertEquals(10_000L, card?.minPayment)
+        assertEquals(10_000L, card?.amountDue)
+        assertEquals("", card?.network)
+        assertEquals(0.0, card?.apr ?: 1.0, 0.0)
+    }
+
+    @Test
+    fun recurringFormKeepsItsFieldsWithoutBank() {
         assertEquals(
             listOf("Nome", "Categoria", "Valor (R$)", "Próximo vencimento (dd/mm/aaaa)"),
             fields(SourceType.RECURRING).map { it.title },

@@ -28,14 +28,15 @@ data class LoanEntity(
     val dueDay: Int, val termMonthsLeft: Int, val autopay: Boolean,
     val dueDate: LocalDate, val muted: Boolean, val trackedSince: LocalDate?,
     val totalInstallments: Int? = null,
+    val bank: String? = null,
 ) {
     constructor(loan: Loan) : this(
         loan.id, loan.name, loan.type, loan.principal, loan.remaining, loan.apr,
         loan.monthlyPayment, loan.dueDay, loan.termMonthsLeft, loan.autopay, loan.dueDate, loan.muted, loan.trackedSince,
-        loan.totalInstallments,
+        loan.totalInstallments, loan.bank,
     )
     fun toModel() = Loan(id, name, type, principal, remaining, apr, monthlyPayment, dueDay,
-        termMonthsLeft, autopay, dueDate, muted, trackedSince, totalInstallments)
+        termMonthsLeft, autopay, dueDate, muted, trackedSince, totalInstallments, bank)
 }
 
 @Entity(tableName = "cards")
@@ -43,13 +44,14 @@ data class CardEntity(
     @PrimaryKey(autoGenerate = true) val id: Long, val name: String, val network: String,
     val last4: String, val balance: Long, val creditLimit: Long, val minPayment: Long,
     val dueDate: LocalDate, val apr: Double, val dueDay: Int, val muted: Boolean, val trackedSince: LocalDate?,
+    val bank: String? = null,
 ) {
     constructor(card: CreditCard) : this(
         card.id, card.name, card.network, card.last4, card.balance, card.limit,
-        card.minPayment, card.dueDate, card.apr, card.dueDay, card.muted, card.trackedSince,
+        card.minPayment, card.dueDate, card.apr, card.dueDay, card.muted, card.trackedSince, card.bank,
     )
     fun toModel() = CreditCard(id, name, network, last4, balance, creditLimit, minPayment,
-        dueDate, apr, dueDay, muted, trackedSince)
+        dueDate, apr, dueDay, muted, trackedSince, bank)
 }
 
 @Entity(tableName = "recurring")
@@ -90,7 +92,17 @@ interface FinanceDao {
     @Query("SELECT * FROM setup") suspend fun setup(): List<SetupEntity>
 
     @Query("SELECT * FROM loans WHERE id = :id") suspend fun loan(id: Long): LoanEntity?
+    @Query("UPDATE loans SET name = :name WHERE id = :id")
+    suspend fun updateLoanName(id: Long, name: String): Int
+    @Query("UPDATE loans SET bank = :bank WHERE id = :id")
+    suspend fun updateLoanBank(id: Long, bank: String): Int
+    @Query("DELETE FROM loans WHERE id = :id")
+    suspend fun deleteLoan(id: Long): Int
+    @Query("DELETE FROM payments WHERE sourceType = 'LOAN' AND sourceId = :id")
+    suspend fun deleteLoanPayments(id: Long): Int
     @Query("SELECT * FROM cards WHERE id = :id") suspend fun card(id: Long): CardEntity?
+    @Query("UPDATE cards SET bank = :bank WHERE id = :id")
+    suspend fun updateCardBank(id: Long, bank: String): Int
     @Query("SELECT * FROM recurring WHERE id = :id") suspend fun expense(id: Long): RecurringEntity?
     @Query("SELECT MAX(dueDate) FROM payments WHERE sourceType = 'RECURRING' AND sourceId = :id")
     suspend fun lastPaidRecurringDueDate(id: Long): LocalDate?
@@ -137,4 +149,4 @@ abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
 
-internal const val ClearlySchemaVersion = 4
+internal const val ClearlySchemaVersion = 5

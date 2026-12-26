@@ -180,6 +180,11 @@ fun LoanCard(loan: Loan, onClick: () -> Unit, modifier: Modifier = Modifier) {
                 else "${percent(repaid)} pago · faltam ${compactMoney(loan.remaining)}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
             )
+            Text(
+                bankLabel(loan.bank),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }
@@ -211,14 +216,15 @@ fun CreditCardTile(
             .pressable(onClick).padding(ClearlySpacing.card),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Symbol(ClearlyIcon.CREDIT_CARD, null, tint = Color.White)
-            Text(card.network, color = Color.White, style = MaterialTheme.typography.labelMedium)
-        }
+        Symbol(ClearlyIcon.CREDIT_CARD, null, tint = Color.White)
         Text(card.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        Text(
+            bankLabel(card.bank),
+            color = Color.White.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.labelMedium,
+        )
         Text(money(card.balance), color = Color.White, style = MaterialTheme.typography.titleLarge)
-        Text("•••• ${card.last4} · Mín. ${compactMoney(card.minPayment)}", color = Color.White,
-            style = MaterialTheme.typography.labelMedium)
+        Text("•••• ${card.last4}", color = Color.White, style = MaterialTheme.typography.labelMedium)
         AnimatedProgress(utilization, utilizationColor, Modifier.fillMaxWidth())
         Text("${percent(utilization)} do limite · $rate", color = Color.White, style = MaterialTheme.typography.labelMedium)
     }

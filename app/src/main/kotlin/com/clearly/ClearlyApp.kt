@@ -43,6 +43,7 @@ import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
+import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
 import com.clearly.domain.SourceType
@@ -51,13 +52,17 @@ import com.clearly.domain.canReopenAfterRemoving
 import com.clearly.ui.ClearlyController
 import com.clearly.ui.ClearlyUiState
 import com.clearly.ui.PortfolioContent
+import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.BottomNavBar
 import com.clearly.ui.components.Destination
+import com.clearly.ui.components.bankSuggestions
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.screens.AddItemSheet
+import com.clearly.ui.screens.BankDialog
+import com.clearly.ui.screens.CardsUnavailableNotice
 import com.clearly.ui.screens.CategoryScreen
 import com.clearly.ui.screens.ContentMessage
 import com.clearly.ui.screens.DetailScreen
@@ -65,6 +70,7 @@ import com.clearly.ui.screens.LoadingScreen
 import com.clearly.ui.screens.OverviewScreen
 import com.clearly.ui.screens.PayoffPlanScreen
 import com.clearly.ui.screens.RecurringPaymentDialog
+import com.clearly.ui.screens.RenameLoanDialog
 import com.clearly.ui.screens.ScreenColumn
 import com.clearly.ui.screens.TimelineScreen
 import com.clearly.ui.theme.ClearlyTheme
@@ -96,23 +102,37 @@ fun ClearlyApp(
     var paymentKey by rememberSaveable { mutableStateOf<String?>(null) }
     var amountKey by rememberSaveable { mutableStateOf<String?>(null) }
     var editRecurringKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameLoanId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleteLoanRequest by remember { mutableStateOf<Pair<Loan, Int>?>(null) }
+    var bankKey by rememberSaveable { mutableStateOf<String?>(null) }
     var paymentToRemoveId by rememberSaveable { mutableStateOf<Long?>(null) }
     val ready = state.content as? PortfolioContent.Ready
-    val sourceToPay = ready?.portfolio?.sources?.find { keyString(it) == paymentKey }
+    val sourceToPay = ready?.portfolio?.sources?.find {
+        keyString(it) == paymentKey && !isCardManagementBlocked(it)
+    }
     val expenseToConfirm = ready?.portfolio?.recurring?.find { keyString(it) == amountKey && it.active }
     val recurringToEdit = ready?.portfolio?.recurring?.find { keyString(it) == editRecurringKey }
+    val loanToRename = ready?.portfolio?.loans?.find { it.id == renameLoanId }
+    val bankSource = ready?.portfolio?.sources?.find {
+        keyString(it) == bankKey && (it is Loan || it is CreditCard) && !isCardManagementBlocked(it)
+    }
+    val suggestedBanks = bankSuggestions(ready?.portfolio)
     val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
 
-    LaunchedEffect(state.actionMessage, formType, paymentToRemove, databaseDialog) {
+    LaunchedEffect(
+        state.actionMessage, formType, renameLoanId, deleteLoanRequest, bankKey, paymentToRemove, databaseDialog,
+    ) {
         val message = state.actionMessage ?: return@LaunchedEffect
-        if (formType == null && paymentToRemove == null && !databaseDialog) {
+        if (formType == null && renameLoanId == null && deleteLoanRequest == null && bankKey == null &&
+            paymentToRemove == null && !databaseDialog) {
             snackbar.showSnackbar(message)
             controller.dismissMessage()
         }
     }
 
     fun open(source: FinancialSource) {
+        if (isCardManagementBlocked(source)) return
         nav.navigate("detail/${source.key.type.name}/${source.id}") { launchSingleTop = true }
     }
     fun showAdd(type: SourceType = SourceType.LOAN) {
@@ -179,7 +199,9 @@ fun ClearlyApp(
                     }
                     composable(TIMELINE) {
                         ContentOrStatus(state.content, controller::retry) { data ->
-                            TimelineScreen(data, ::open) { paymentKey = keyString(it) }
+                            TimelineScreen(data, ::open) { source ->
+                                if (!isCardManagementBlocked(source)) paymentKey = keyString(source)
+                            }
                         }
                     }
                     composable(PAYOFF) {
@@ -202,25 +224,45 @@ fun ClearlyApp(
                         ContentOrStatus(state.content, controller::retry) { data ->
                             val args = requireNotNull(entry.arguments)
                             val type = SourceType.valueOf(args.read { getString("type") })
-                            val key = SourceKey(type, args.read { getLong("id") })
-                            val source = data.portfolio.sources.find { it.key == key }
-                            if (source == null) {
-                                ScreenColumn { ContentMessage("Item indisponível", "Volte ao início para escolher outro item.") }
+                            if (isCardManagementBlocked(type)) {
+                                ScreenColumn { CardsUnavailableNotice() }
                             } else {
-                                DetailScreen(source, data, utilization, controller.payoff, state.saving,
-                                    { paymentKey = keyString(source) },
-                                    { controller.mute(source, it) },
-                                    { if (source is RecurringExpense) controller.toggle(source, it) },
-                                    { amountKey = keyString(source) },
-                                    onEditRecurring = {
-                                        controller.dismissMessage()
-                                        editRecurringKey = keyString(source)
-                                    },
-                                    onRemovePayment = { payment ->
-                                        controller.dismissMessage()
-                                        paymentToRemoveId = payment.id
-                                    },
-                                )
+                                val key = SourceKey(type, args.read { getLong("id") })
+                                val source = data.portfolio.sources.find { it.key == key }
+                                if (source == null) {
+                                    ScreenColumn { ContentMessage("Item indisponível", "Volte ao início para escolher outro item.") }
+                                } else {
+                                    DetailScreen(source, data, utilization, controller.payoff, state.saving,
+                                        { if (!isCardManagementBlocked(source)) paymentKey = keyString(source) },
+                                        { controller.mute(source, it) },
+                                        { if (source is RecurringExpense) controller.toggle(source, it) },
+                                        { amountKey = keyString(source) },
+                                        onEditRecurring = {
+                                            controller.dismissMessage()
+                                            editRecurringKey = keyString(source)
+                                        },
+                                        onRenameLoan = {
+                                            controller.dismissMessage()
+                                            renameLoanId = source.id
+                                        },
+                                        onDeleteLoan = {
+                                            controller.dismissMessage()
+                                            (source as? Loan)?.let { loan ->
+                                                deleteLoanRequest = loan to data.portfolio.payments.count { it.key == loan.key }
+                                            }
+                                        },
+                                        onEditBank = {
+                                            if (!isCardManagementBlocked(source)) {
+                                                controller.dismissMessage()
+                                                bankKey = keyString(source)
+                                            }
+                                        },
+                                        onRemovePayment = { payment ->
+                                            controller.dismissMessage()
+                                            paymentToRemoveId = payment.id
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -247,6 +289,7 @@ fun ClearlyApp(
                 },
                 recurringToEdit = recurringToEdit,
                 lastPaidDueDate = lastPaidDueDate,
+                bankSuggestions = suggestedBanks,
             )
         }
         if (sourceToPay != null && sourceToPay.canRecordPayment) {
@@ -275,6 +318,86 @@ fun ClearlyApp(
                     },
                     dismissButton = { TextButton({ paymentKey = null }) { Text("Cancelar") } },
                 )
+            }
+        }
+        if (loanToRename != null) {
+            key(loanToRename.id) {
+                RenameLoanDialog(
+                    loan = loanToRename,
+                    saving = state.saving,
+                    error = state.actionMessage,
+                    onDismiss = {
+                        if (!state.saving) {
+                            renameLoanId = null
+                            controller.dismissMessage()
+                        }
+                    },
+                    onSave = { name ->
+                        controller.renameLoan(loanToRename, name) { renameLoanId = null }
+                    },
+                )
+            }
+        }
+        if (bankSource != null) {
+            key(bankSource.key) {
+                BankDialog(
+                    source = bankSource,
+                    suggestions = suggestedBanks,
+                    saving = state.saving,
+                    error = state.actionMessage,
+                    onDismiss = {
+                        if (!state.saving) {
+                            bankKey = null
+                            controller.dismissMessage()
+                        }
+                    },
+                    onSave = { bank ->
+                        controller.setBank(bankSource, bank) { bankKey = null }
+                    },
+                )
+            }
+        }
+        if (ready != null) {
+            deleteLoanRequest?.let { (loan, paymentCount) ->
+                val closeDeleteDialog = {
+                    deleteLoanRequest = null
+                    controller.dismissMessage()
+                }
+                key(loan.id) {
+                    AlertDialog(
+                        onDismissRequest = { if (!state.saving) closeDeleteDialog() },
+                        title = { Text("Excluir empréstimo?") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Excluir ${loan.displayName}?")
+                                Text(
+                                    if (paymentCount == 1) "Há 1 pagamento vinculado a este empréstimo."
+                                    else "Há $paymentCount pagamentos vinculados a este empréstimo.",
+                                )
+                                Text(
+                                    "Esta ação é irreversível e também excluirá os pagamentos vinculados e os lembretes deste empréstimo.",
+                                )
+                                state.actionMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    if (!state.saving) {
+                                        controller.deleteLoan(loan, paymentCount) {
+                                            deleteLoanRequest = null
+                                            nav.popBackStack()
+                                        }
+                                    }
+                                },
+                                enabled = !state.saving,
+                            ) { Text(if (state.saving) "Excluindo…" else "Excluir empréstimo") }
+                        },
+                        dismissButton = {
+                            TextButton(closeDeleteDialog, enabled = !state.saving) { Text("Cancelar") }
+                        },
+                    )
+                }
             }
         }
         if (expenseToConfirm != null) {

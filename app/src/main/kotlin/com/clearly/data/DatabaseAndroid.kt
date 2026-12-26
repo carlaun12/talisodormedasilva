@@ -20,3 +20,9 @@ internal val loanInstallmentsMigration = object : Migration(3, 4) {
         loanInstallmentsMigrationStatements.forEach(db::execSQL)
     }
 }
+
+internal val issuerBankMigration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        issuerBankMigrationStatements.forEach(db::execSQL)
+    }
+}
