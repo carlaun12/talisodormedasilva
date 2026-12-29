@@ -1,26 +1,38 @@
 package com.clearly
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,8 +44,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -54,12 +74,26 @@ import com.clearly.ui.ClearlyUiState
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.BottomNavBar
+import com.clearly.ui.components.ChevronRight
+import com.clearly.ui.components.ClearlyIcon
 import com.clearly.ui.components.Destination
+import com.clearly.ui.components.FormTextField
+import com.clearly.ui.components.PausedRecurringPanel
+import com.clearly.ui.components.PauseGlyph
+import com.clearly.ui.components.PistacheDangerButton
+import com.clearly.ui.components.PistacheDialog
+import com.clearly.ui.components.PistacheIconCircle
+import com.clearly.ui.components.PistacheOptionRow
+import com.clearly.ui.components.PistachePanelShape
+import com.clearly.ui.components.PistachePrimaryButton
+import com.clearly.ui.components.PistacheTextButton
+import com.clearly.ui.components.Symbol
 import com.clearly.ui.components.bankSuggestions
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
+import com.clearly.ui.components.pistachePalette
 import com.clearly.ui.screens.AddItemSheet
 import com.clearly.ui.screens.BankDialog
 import com.clearly.ui.screens.CardInvoiceDialog
@@ -68,14 +102,17 @@ import com.clearly.ui.screens.CategoryScreen
 import com.clearly.ui.screens.ContentMessage
 import com.clearly.ui.screens.DetailScreen
 import com.clearly.ui.screens.LoadingScreen
+import com.clearly.ui.screens.LoansPlanButton
 import com.clearly.ui.screens.OverviewScreen
 import com.clearly.ui.screens.PayoffPlanScreen
 import com.clearly.ui.screens.RecurringPaymentDialog
 import com.clearly.ui.screens.RenameLoanDialog
 import com.clearly.ui.screens.ScreenColumn
 import com.clearly.ui.screens.TimelineScreen
+import com.clearly.ui.theme.ClearlyColors
 import com.clearly.ui.theme.ClearlyTheme
 import com.clearly.ui.theme.ClearlyThemeMode
+import com.clearly.ui.theme.LocalClearlyMode
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -109,7 +146,12 @@ fun ClearlyApp(
     var bankKey by rememberSaveable { mutableStateOf<String?>(null) }
     var invoiceCardId by rememberSaveable { mutableStateOf<Long?>(null) }
     var paymentToRemoveId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pausedExpanded by rememberSaveable { mutableStateOf(false) }
     val ready = state.content as? PortfolioContent.Ready
+    val showLoansFooter = selected == Destination.LOANS &&
+        ready?.portfolio?.loans?.isNotEmpty() == true
+    val showRecurringFooter = selected == Destination.RECURRING
+    val recurringPausedCount = ready?.portfolio?.recurring?.count { !it.active } ?: 0
     val sourceToPay = ready?.portfolio?.sources?.find {
         keyString(it) == paymentKey && !isCardManagementBlocked(it)
     }
@@ -125,6 +167,10 @@ fun ClearlyApp(
     val suggestedBanks = bankSuggestions(ready?.portfolio)
     val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
+
+    LaunchedEffect(selected) {
+        if (selected != Destination.RECURRING) pausedExpanded = false
+    }
 
     LaunchedEffect(
         state.actionMessage, formType, renameLoanId, deleteLoanRequest, bankKey, invoiceCardId,
@@ -149,30 +195,80 @@ fun ClearlyApp(
     val utilization: (CreditCard) -> Double = { card -> controller.utilization(card.balance, card.limit) }
 
     ClearlyTheme(state.theme) {
+        val palette = pistachePalette()
         Scaffold(
             topBar = {
-                if (selected == null) {
-                    TopAppBar(
-                        title = { Text(when (route) {
+                if (selected != null) {
+                    PistacheTopBar(
+                        title = when (selected) {
+                            Destination.HOME -> "Clearly"
+                            Destination.LOANS -> "Empréstimos"
+                            Destination.CARDS -> "Cartões"
+                            Destination.RECURRING -> "Recorrentes"
+                        },
+                        onCalendar = { nav.navigate(TIMELINE) { launchSingleTop = true } },
+                        onSettings = {
+                            controller.dismissMessage()
+                            themeDialog = true
+                        },
+                    )
+                } else {
+                    SecondaryTopBar(
+                        title = when (route) {
                             TIMELINE -> "Calendário de pagamentos"
                             PAYOFF -> "Plano de quitação"
                             else -> "Detalhes"
-                        }) },
-                        navigationIcon = {
-                            IconButton({ nav.navigateUp() }) { backIcon() }
                         },
+                        onBack = { nav.navigateUp() },
+                        backIcon = backIcon,
                     )
                 }
             },
             bottomBar = {
                 if (selected != null) {
-                    BottomNavBar(selected, onSelect = { destination ->
-                        nav.navigate(destination.route) {
-                            popUpTo(Destination.HOME.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                    Column {
+                        if (showLoansFooter) {
+                            LoansActionFooter(
+                                onPlan = { nav.navigate(PAYOFF) { launchSingleTop = true } },
+                                onAdd = { showAdd(SourceType.LOAN) },
+                            )
                         }
-                    }, onAdd = { showAdd(selected.category ?: SourceType.LOAN) })
+                        if (showRecurringFooter) {
+                            if (pausedExpanded) {
+                                PausedRecurringPanel(
+                                    expenses = ready?.portfolio?.recurring.orEmpty(),
+                                    today = ready?.today ?: LocalDate.now(),
+                                    payments = ready?.portfolio?.payments.orEmpty(),
+                                    onOpen = { expense ->
+                                        pausedExpanded = false
+                                        open(expense)
+                                    },
+                                    onToggle = controller::toggle,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                )
+                            }
+                            RecurringActionFooter(
+                                pausedCount = recurringPausedCount,
+                                pausedExpanded = pausedExpanded,
+                                onTogglePaused = { pausedExpanded = !pausedExpanded },
+                                onAdd = { showAdd(SourceType.RECURRING) },
+                            )
+                        }
+                        BottomNavBar(selected, onSelect = { destination ->
+                            nav.navigate(destination.route) {
+                                popUpTo(Destination.HOME.route) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        })
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (selected != null && !showLoansFooter && !showRecurringFooter) {
+                    AddFloatingButton(
+                        onClick = { showAdd(selected.category ?: SourceType.LOAN) },
+                    )
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -181,18 +277,15 @@ fun ClearlyApp(
                 NavHost(nav, startDestination = Destination.HOME.route) {
                     composable(Destination.HOME.route) {
                         ContentOrStatus(state.content, controller::retry) { data ->
-                            val debtFree = remember(data.portfolio, data.today) {
-                                controller.payoff.portfolio(data.portfolio, data.today)?.let {
-                                    if (it.months == 0) "Sem dívidas" else durationLabel(it.months)
-                                } ?: "Sem estimativa"
-                            }
                             OverviewScreen(
-                                data, utilization, debtFree, ::open, controller::toggle,
+                                data = data,
+                                onOpen = ::open,
                                 onTimeline = { nav.navigate(TIMELINE) },
-                                onReminders = { remindersVisible = true },
-                                onTheme = { themeDialog = true },
-                                onPlan = { nav.navigate(PAYOFF) },
                                 onAdd = { showAdd() },
+                                monthProgress = { portfolio, month -> controller.monthProgress(portfolio, month) },
+                                upcomingBetween = { portfolio, from, to, includeOverdue ->
+                                    controller.upcomingBetween(portfolio, from, to, includeOverdue)
+                                },
                             )
                         }
                     }
@@ -200,15 +293,38 @@ fun ClearlyApp(
                         composable(destination.route) {
                             ContentOrStatus(state.content, controller::retry) { data ->
                                 val category = requireNotNull(destination.category)
-                                CategoryScreen(category, data, utilization, ::open, controller::toggle) { showAdd(category) }
+                                CategoryScreen(
+                                    type = category,
+                                    data = data,
+                                    utilization = utilization,
+                                    onOpen = ::open,
+                                    onToggle = controller::toggle,
+                                    onEditInvoices = { invoiceCardId = it.id },
+                                    onAdd = { showAdd(category) },
+                                )
                             }
                         }
                     }
                     composable(TIMELINE) {
                         ContentOrStatus(state.content, controller::retry) { data ->
-                            TimelineScreen(data, ::open) { source ->
-                                if (!isCardManagementBlocked(source)) paymentKey = keyString(source)
+                            val debtFree = remember(data.portfolio, data.today) {
+                                controller.payoff.portfolio(data.portfolio, data.today)?.let {
+                                    if (it.months == 0) "Sem dívidas" else durationLabel(it.months)
+                                } ?: "Sem estimativa"
                             }
+                            TimelineScreen(
+                                data = data,
+                                debtFree = debtFree,
+                                onOpen = ::open,
+                                onPlan = { nav.navigate(PAYOFF) },
+                                onPay = { source ->
+                                    if (!isCardManagementBlocked(source)) paymentKey = keyString(source)
+                                },
+                                monthProgress = { portfolio, month -> controller.monthProgress(portfolio, month) },
+                                upcomingBetween = { portfolio, from, to, includeOverdue ->
+                                    controller.upcomingBetween(portfolio, from, to, includeOverdue)
+                                },
+                            )
                         }
                     }
                     composable(PAYOFF) {
@@ -350,16 +466,30 @@ fun ClearlyApp(
                     )
                 }
             } else {
-                AlertDialog(
+                PistacheDialog(
                     onDismissRequest = { paymentKey = null },
-                    title = { Text("Registrar pagamento?") },
-                    text = { Text("Registrar ${money(sourceToPay.amountDue)} como pago para ${sourceToPay.name}.") },
-                    confirmButton = {
-                        TextButton({ controller.pay(sourceToPay); paymentKey = null }, enabled = !state.saving) {
-                            Text("Registrar pagamento")
-                        }
+                    title = "Registrar pagamento?",
+                    icon = ClearlyIcon.WALLET,
+                    content = {
+                        Text(
+                            "Registrar ${money(sourceToPay.amountDue)} como pago para ${sourceToPay.name}.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.onSurfaceVariant,
+                        )
                     },
-                    dismissButton = { TextButton({ paymentKey = null }) { Text("Cancelar") } },
+                    actions = {
+                        PistachePrimaryButton(
+                            text = "Registrar pagamento",
+                            onClick = { controller.pay(sourceToPay); paymentKey = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.saving,
+                        )
+                        PistacheTextButton(
+                            text = "Cancelar",
+                            onClick = { paymentKey = null },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
                 )
             }
         }
@@ -407,24 +537,31 @@ fun ClearlyApp(
                     controller.dismissMessage()
                 }
                 key(loan.id) {
-                    AlertDialog(
+                    PistacheDialog(
                         onDismissRequest = { if (!state.saving) closeDeleteDialog() },
-                        title = { Text("Excluir empréstimo?") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Excluir ${loan.displayName}?")
-                                Text(
-                                    if (paymentCount == 1) "Há 1 pagamento vinculado a este empréstimo."
-                                    else "Há $paymentCount pagamentos vinculados a este empréstimo.",
-                                )
-                                Text(
-                                    "Esta ação é irreversível e também excluirá os pagamentos vinculados e os lembretes deste empréstimo.",
-                                )
-                                state.actionMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                            }
+                        title = "Excluir empréstimo?",
+                        icon = ClearlyIcon.HAND_COIN,
+                        dismissEnabled = !state.saving,
+                        content = {
+                            Text(
+                                "Excluir ${loan.displayName}?",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.onSurface,
+                            )
+                            Text(
+                                if (paymentCount == 1) "Há 1 pagamento vinculado a este empréstimo."
+                                else "Há $paymentCount pagamentos vinculados a este empréstimo.",
+                                color = palette.onSurfaceVariant,
+                            )
+                            Text(
+                                "Esta ação é irreversível e também excluirá os pagamentos vinculados e os lembretes deste empréstimo.",
+                                color = palette.onSurfaceVariant,
+                            )
+                            state.actionMessage?.let { Text(it, color = palette.danger) }
                         },
-                        confirmButton = {
-                            TextButton(
+                        actions = {
+                            PistacheDangerButton(
+                                text = if (state.saving) "Excluindo…" else "Excluir empréstimo",
                                 onClick = {
                                     if (!state.saving) {
                                         controller.deleteLoan(loan, paymentCount) {
@@ -433,11 +570,16 @@ fun ClearlyApp(
                                         }
                                     }
                                 },
+                                modifier = Modifier.fillMaxWidth(),
                                 enabled = !state.saving,
-                            ) { Text(if (state.saving) "Excluindo…" else "Excluir empréstimo") }
-                        },
-                        dismissButton = {
-                            TextButton(closeDeleteDialog, enabled = !state.saving) { Text("Cancelar") }
+                                filled = true,
+                            )
+                            PistacheTextButton(
+                                text = "Cancelar",
+                                onClick = closeDeleteDialog,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !state.saving,
+                            )
                         },
                     )
                 }
@@ -460,30 +602,59 @@ fun ClearlyApp(
                     paymentToRemoveId = null
                     controller.dismissMessage()
                 }
-                AlertDialog(
+                PistacheDialog(
                     onDismissRequest = { if (!state.saving) close() },
-                    title = { Text("Excluir pagamento?") },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${money(paymentToRemove.amount)} pagos em ${paymentToRemove.date.fullLabel()}.")
-                            if (reopen) Text("O vencimento de ${paymentToRemove.dueDate.fullLabel()} voltará a ficar em aberto.")
-                            state.actionMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    title = "Excluir pagamento?",
+                    icon = ClearlyIcon.CALENDAR_MONTH,
+                    dismissEnabled = !state.saving,
+                    content = {
+                        Text(
+                            "${money(paymentToRemove.amount)} pagos em ${paymentToRemove.date.fullLabel()}.",
+                            color = palette.onSurface,
+                        )
+                        if (reopen) {
+                            Text(
+                                "O vencimento de ${paymentToRemove.dueDate.fullLabel()} voltará a ficar em aberto.",
+                                color = palette.onSurfaceVariant,
+                            )
                         }
+                        state.actionMessage?.let { Text(it, color = palette.danger) }
                     },
-                    confirmButton = {
-                        TextButton({
-                            controller.removeRecurringPayment(paymentToRemove, reopen) { paymentToRemoveId = null }
-                        }, enabled = !state.saving) { Text("Excluir") }
+                    actions = {
+                        PistacheDangerButton(
+                            text = "Excluir",
+                            onClick = {
+                                controller.removeRecurringPayment(paymentToRemove, reopen) { paymentToRemoveId = null }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.saving,
+                            filled = true,
+                        )
+                        PistacheTextButton(
+                            text = "Cancelar",
+                            onClick = close,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.saving,
+                        )
                     },
-                    dismissButton = { TextButton(close, enabled = !state.saving) { Text("Cancelar") } },
                 )
             }
         }
-        if (themeDialog) ThemeDialog(state.theme, controller::changeTheme, onStorage = {
-            controller.dismissMessage()
-            themeDialog = false
-            databaseDialog = true
-        }) { themeDialog = false }
+        if (themeDialog) ThemeDialog(
+            selected = state.theme,
+            onSelect = controller::changeTheme,
+            onReminders = {
+                controller.dismissMessage()
+                themeDialog = false
+                remindersVisible = true
+            },
+            onStorage = {
+                controller.dismissMessage()
+                themeDialog = false
+                databaseDialog = true
+            },
+            onClose = { themeDialog = false },
+        )
         if (databaseDialog) {
             storageDialog(state) {
                 databaseDialog = false
@@ -493,6 +664,105 @@ fun ClearlyApp(
         if (remindersVisible) {
             remindersDialog { remindersVisible = false }
         }
+    }
+}
+
+@Composable
+private fun LoansActionFooter(
+    onPlan: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val palette = pistachePalette()
+    Row(
+        Modifier.fillMaxWidth().background(palette.background)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        LoansPlanButton(onClick = onPlan, modifier = Modifier.weight(1f))
+        AddFloatingButton(onClick = onAdd)
+    }
+}
+
+@Composable
+private fun RecurringActionFooter(
+    pausedCount: Int,
+    pausedExpanded: Boolean,
+    onTogglePaused: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val palette = pistachePalette()
+    Row(
+        Modifier.fillMaxWidth().background(palette.background)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RecurringPausedButton(
+            count = pausedCount,
+            expanded = pausedExpanded,
+            onClick = onTogglePaused,
+            modifier = Modifier.weight(1f),
+        )
+        AddFloatingButton(onClick = onAdd)
+    }
+}
+
+@Composable
+private fun RecurringPausedButton(
+    count: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = pistachePalette()
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 52.dp),
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.mintPanel,
+            contentColor = palette.onSurface,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        PauseGlyph(tint = palette.accent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "Pausadas ($count)",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = palette.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(6.dp))
+        ChevronRight(
+            tint = palette.accent,
+            modifier = Modifier.rotate(if (expanded) 90f else -90f),
+        )
+    }
+}
+
+@Composable
+private fun AddFloatingButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = pistachePalette()
+    FloatingActionButton(
+        onClick = onClick,
+        modifier = modifier.size(56.dp),
+        shape = RoundedCornerShape(18.dp),
+        containerColor = palette.coral,
+        contentColor = Color.White,
+        elevation = FloatingActionButtonDefaults.elevation(
+            defaultElevation = 3.dp,
+            pressedElevation = 5.dp,
+            focusedElevation = 3.dp,
+            hoveredElevation = 3.dp,
+        ),
+    ) {
+        Symbol(ClearlyIcon.ADD, "Adicionar", tint = Color.White)
     }
 }
 
@@ -509,31 +779,43 @@ private fun RecurringAmountDialog(
     var submitted by rememberSaveable { mutableStateOf(false) }
     val amount = parseBrlCents(input)
     val invalid = submitted && amount == null
-    AlertDialog(
+    val palette = pistachePalette()
+    PistacheDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("Informar valor da conta") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${expense.name} · Vencimento em ${expense.dueDate.fullLabel()}")
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it.take(80) },
-                    enabled = !saving,
-                    label = { Text("Valor real (R$)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    isError = invalid,
-                    supportingText = if (invalid) { { Text("Informe um valor igual ou maior que zero.") } } else null,
-                )
-            }
+        title = "Informar valor da conta",
+        icon = ClearlyIcon.AUTORENEW,
+        dismissEnabled = !saving,
+        content = {
+            Text(
+                "${expense.name} · Vencimento em ${expense.dueDate.fullLabel()}",
+                color = palette.onSurfaceVariant,
+            )
+            FormTextField(
+                value = input,
+                onValueChange = { input = it.take(80) },
+                enabled = !saving,
+                label = "Valor real (R$)",
+                error = if (invalid) "Informe um valor igual ou maior que zero." else null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
         },
-        confirmButton = {
-            TextButton({
-                submitted = true
-                amount?.let(onSave)
-            }, enabled = !saving) { Text("Salvar") }
+        actions = {
+            PistachePrimaryButton(
+                text = "Salvar",
+                onClick = {
+                    submitted = true
+                    amount?.let(onSave)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
+            PistacheTextButton(
+                text = "Cancelar",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
         },
-        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("Cancelar") } },
     )
 }
 
@@ -551,24 +833,155 @@ private fun ContentOrStatus(content: PortfolioContent, retry: () -> Unit, show: 
 }
 
 @Composable
-private fun ThemeDialog(
-    selected: ClearlyThemeMode, onSelect: (ClearlyThemeMode) -> Unit, onStorage: () -> Unit, onClose: () -> Unit,
+private fun PistacheTopBar(title: String, onCalendar: () -> Unit, onSettings: () -> Unit) {
+    val palette = pistachePalette()
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = palette.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        HeaderCircleButton(ClearlyIcon.CALENDAR_MONTH, "Calendário de pagamentos", onCalendar)
+        HeaderCircleButton(ClearlyIcon.SETTINGS, "Configurações", onSettings)
+    }
+}
+
+@Composable
+private fun SecondaryTopBar(
+    title: String,
+    onBack: () -> Unit,
+    backIcon: @Composable () -> Unit,
 ) {
-    AlertDialog(onDismissRequest = onClose, title = { Text("Configurações") },
-        text = {
-            Column {
-                Text("Aparência", style = MaterialTheme.typography.titleSmall)
-                ClearlyThemeMode.entries.forEach { mode ->
-                    Row(Modifier.fillMaxWidth().clickable { onSelect(mode) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RadioButton(selected == mode, onClick = { onSelect(mode) })
-                        Text(mode.label)
+    val palette = pistachePalette()
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(palette.mintSoft)
+                .clickable(role = Role.Button, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            backIcon()
+        }
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 23.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = palette.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HeaderCircleButton(icon: ClearlyIcon, description: String, onClick: () -> Unit) {
+    val palette = pistachePalette()
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(palette.mintSoft)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Symbol(icon, description, tint = palette.accent)
+    }
+}
+
+@Composable
+private fun ThemeDialog(
+    selected: ClearlyThemeMode,
+    onSelect: (ClearlyThemeMode) -> Unit,
+    onReminders: () -> Unit,
+    onStorage: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = pistachePalette()
+    PistacheDialog(
+        onDismissRequest = onClose,
+        title = "Configurações",
+        icon = ClearlyIcon.SETTINGS,
+        content = {
+            Text(
+                "Aparência",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = palette.onSurfaceVariant,
+            )
+            Surface(
+                shape = PistachePanelShape,
+                color = palette.mintSoft,
+                contentColor = palette.onSurface,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+                    ClearlyThemeMode.entries.forEachIndexed { index, mode ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                color = palette.onSurface.copy(alpha = 0.08f),
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .selectable(
+                                    selected = selected == mode,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(mode) },
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            RadioButton(
+                                selected = selected == mode,
+                                onClick = null,
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = palette.primary,
+                                    unselectedColor = palette.outline,
+                                ),
+                            )
+                            Text(
+                                mode.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.onSurface,
+                                textAlign = TextAlign.Start,
+                            )
+                        }
                     }
                 }
             }
+            PistacheOptionRow(
+                icon = ClearlyIcon.NOTIFICATIONS,
+                title = "Notificações e lembretes",
+                onClick = onReminders,
+            )
+            PistacheOptionRow(
+                icon = ClearlyIcon.WALLET,
+                title = "Dados e backup",
+                onClick = onStorage,
+            )
         },
-        confirmButton = { TextButton(onClose) { Text("Concluir") } },
-        dismissButton = { TextButton(onStorage) { Text("Dados e backup") } },
+        actions = {
+            PistachePrimaryButton(
+                text = "Concluir",
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
     )
 }

@@ -54,9 +54,31 @@ sealed interface PortfolioContent {
     ) : PortfolioContent
 }
 
+data class MonthlyProgress(
+    val due: Long,
+    val paid: Long,
+    val remaining: Long,
+    val ratio: Double,
+)
+
+fun monthlyProgress(due: Long, paid: Long): MonthlyProgress {
+    val safeDue = due.coerceAtLeast(0L)
+    val safePaid = paid.coerceAtLeast(0L)
+    val remaining = (safeDue - safePaid).coerceAtLeast(0L)
+    val ratio = if (safeDue > 0L) {
+        (safePaid.toDouble() / safeDue.toDouble()).coerceIn(0.0, 1.0)
+    } else {
+        0.0
+    }
+    return MonthlyProgress(safeDue, safePaid, remaining, ratio)
+}
+
+fun paidDueInMonth(payments: List<Payment>, month: YearMonth): Long =
+    payments.filter { YearMonth.from(it.dueDate) == month }.sumOf(Payment::amount)
+
 data class ClearlyUiState(
     val content: PortfolioContent = PortfolioContent.Loading,
-    val theme: ClearlyThemeMode = ClearlyThemeMode.SYSTEM,
+    val theme: ClearlyThemeMode = ClearlyThemeMode.LIGHT,
     val saving: Boolean = false,
     val actionMessage: String? = null,
 )
@@ -78,7 +100,7 @@ class ClearlyController(
     private val onRefreshMirror: suspend () -> Boolean = { true },
     private val onLoanDeleted: (SourceKey) -> Unit = {},
 ) {
-    private val theme = MutableStateFlow(readTheme() ?: ClearlyThemeMode.SYSTEM)
+    private val theme = MutableStateFlow(readTheme() ?: ClearlyThemeMode.LIGHT)
     private val refresh = MutableStateFlow(0)
     private val today = MutableStateFlow(LocalDate.now())
     private val status = MutableStateFlow<Pair<Boolean, String?>>(false to null)
@@ -100,6 +122,19 @@ class ClearlyController(
         theme.value = mode
         writeTheme(mode)
     }
+
+    fun monthProgress(portfolio: Portfolio, month: YearMonth): MonthlyProgress =
+        monthlyProgress(
+            due = getDueThisMonth(portfolio, month),
+            paid = paidDueInMonth(portfolio.payments, month),
+        )
+
+    fun upcomingBetween(
+        portfolio: Portfolio,
+        from: LocalDate,
+        to: LocalDate,
+        includeOverdue: Boolean = false,
+    ): List<UpcomingPayment> = getUpcomingPayments(portfolio, from, to, includeOverdue)
 
     fun resume() {
         today.value = LocalDate.now()
@@ -211,7 +246,7 @@ class ClearlyController(
 
     private fun summarize(portfolio: Portfolio, today: LocalDate): PortfolioContent.Ready {
         val month = YearMonth.from(today)
-        val paidThisMonth = portfolio.payments.filter { YearMonth.from(it.date) == month }
+        val paidThisMonth = paidDueInMonth(portfolio.payments, month)
         val timeline = getUpcomingPayments(portfolio, today, today.plusDays(90), includeOverdue = true)
         val recurringDue = getUpcomingPayments(portfolio, month.atDay(1), month.atEndOfMonth())
             .filter { it.source.type == SourceType.RECURRING }
@@ -229,7 +264,7 @@ class ClearlyController(
             HeroNumbers(
                 total = getTotalOwed(portfolio),
                 due = getDueThisMonth(portfolio, month),
-                paid = paidThisMonth.sumOf(Payment::amount),
+                paid = paidThisMonth,
                 next = timeline.firstOrNull()?.date?.shortLabel() ?: "Nenhum",
                 forecastNote = forecastNote,
                 trend = when {

@@ -17,8 +17,12 @@ private fun ClearlyIcon.drawableRes(): Int = when (this) {
     ClearlyIcon.AUTORENEW -> R.drawable.symbol_autorenew
     ClearlyIcon.CALENDAR_MONTH -> R.drawable.symbol_calendar_month
     ClearlyIcon.CREDIT_CARD -> R.drawable.symbol_credit_card
+    ClearlyIcon.HAND_COIN -> R.drawable.symbol_hand_coin
     ClearlyIcon.HOME -> R.drawable.symbol_home
+    ClearlyIcon.HOME_FILLED -> R.drawable.symbol_home_filled
     ClearlyIcon.NOTIFICATIONS -> R.drawable.symbol_notifications
     ClearlyIcon.PERSON -> R.drawable.symbol_person
+    ClearlyIcon.SETTINGS -> R.drawable.symbol_settings
     ClearlyIcon.WALLET -> R.drawable.symbol_wallet
+    ClearlyIcon.WIFI -> R.drawable.symbol_wifi
 }

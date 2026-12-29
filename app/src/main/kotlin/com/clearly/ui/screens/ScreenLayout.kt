@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -31,15 +31,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.clearly.ui.components.ClearlyIcon
+import com.clearly.ui.components.PistacheIconCircle
+import com.clearly.ui.components.PistachePanelShape
+import com.clearly.ui.components.PistacheSectionTitle
+import com.clearly.ui.components.PistacheTextButton
+import com.clearly.ui.components.pistachePalette
 import com.clearly.ui.theme.ClearlySpacing
 
 @Composable
-fun ScreenColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun ScreenColumn(
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = ClearlySpacing.screen, vertical = 16.dp),
+                .padding(start = ClearlySpacing.screen, end = ClearlySpacing.screen, top = 16.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(ClearlySpacing.gap),
             content = content,
         )
@@ -47,15 +59,55 @@ fun ScreenColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope
 }
 
 @Composable
-fun SectionTitle(title: String) = Text(title, style = MaterialTheme.typography.titleLarge)
+fun SectionTitle(title: String) = PistacheSectionTitle(title)
 
 @Composable
-fun ContentMessage(title: String, description: String, action: String? = null, onAction: () -> Unit = {}) {
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (action != null) TextButton(onAction) { Text(action) }
+fun ContentMessage(
+    title: String,
+    description: String,
+    action: String? = null,
+    onAction: () -> Unit = {},
+    icon: ClearlyIcon? = null,
+) {
+    val palette = pistachePalette()
+    Surface(
+        shape = PistachePanelShape,
+        color = palette.mintSoft,
+        contentColor = palette.onSurface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val textBlock: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = palette.onSurface,
+                    )
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceVariant,
+                    )
+                }
+            }
+            if (icon != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    PistacheIconCircle(icon)
+                    Box(Modifier.weight(1f)) { textBlock() }
+                }
+            } else {
+                textBlock()
+            }
+            if (action != null) {
+                PistacheTextButton(action, onAction)
+            }
         }
     }
 }

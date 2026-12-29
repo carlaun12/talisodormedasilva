@@ -21,13 +21,18 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clearly.domain.SourceType
 
-fun sourceIcon(type: SourceType): ClearlyIcon = when (type) {
+fun sourceIcon(type: SourceType, name: String? = null): ClearlyIcon = when (type) {
     SourceType.LOAN -> ClearlyIcon.ACCOUNT_BALANCE
     SourceType.CARD -> ClearlyIcon.CREDIT_CARD
-    SourceType.RECURRING -> ClearlyIcon.AUTORENEW
+    SourceType.RECURRING -> if (name?.contains("internet", ignoreCase = true) == true) {
+        ClearlyIcon.WIFI
+    } else {
+        ClearlyIcon.AUTORENEW
+    }
 }
 
 @Composable
@@ -36,8 +41,9 @@ fun Symbol(
     description: String?,
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    size: Dp = 24.dp,
 ) {
-    Icon(rememberIconPainter(icon), description, modifier.size(24.dp), tint)
+    Icon(rememberIconPainter(icon), description, modifier.size(size), tint)
 }
 
 @Composable

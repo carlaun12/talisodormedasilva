@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,10 +30,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.clearly.data.ClearlyStorageFolder
 import com.clearly.data.DatabaseStorageState
 import com.clearly.data.hasClearlyStorageAccess
+import com.clearly.ui.components.ClearlyIcon
+import com.clearly.ui.components.PistacheDangerButton
+import com.clearly.ui.components.PistacheDialog
+import com.clearly.ui.components.PistacheIconCircle
+import com.clearly.ui.components.PistachePanelShape
+import com.clearly.ui.components.PistachePrimaryButton
+import com.clearly.ui.components.PistacheSecondaryButton
+import com.clearly.ui.components.PistacheTextButton
+import com.clearly.ui.components.pistachePalette
 
 private enum class StorageAction { MIRROR, EXPORT, RETRY }
 
@@ -48,6 +59,7 @@ fun DatabaseStorageDialog(
     onRetry: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val palette = pistachePalette()
     val context = LocalContext.current
     var permissionAction by rememberSaveable { mutableStateOf<StorageAction?>(null) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
@@ -93,30 +105,104 @@ fun DatabaseStorageDialog(
         }
     }
 
-    AlertDialog(
+    PistacheDialog(
         onDismissRequest = { if (!saving) onClose() },
-        title = { Text("Dados e backup") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(ClearlyStorageFolder, style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Manter cópia externa", Modifier.weight(1f))
-                    Switch(
-                        checked = state.mirroring,
-                        onCheckedChange = { if (it) requestWrite(StorageAction.MIRROR) else onMirroring(false) },
-                        enabled = !saving,
-                        modifier = Modifier.semantics { contentDescription = "Manter cópia externa" },
-                    )
+        title = "Dados e backup",
+        icon = ClearlyIcon.WALLET,
+        dismissEnabled = !saving,
+        content = {
+            Surface(
+                shape = PistachePanelShape,
+                color = palette.mintSoft,
+                contentColor = palette.onSurface,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PistacheIconCircle(
+                            icon = ClearlyIcon.WALLET,
+                            size = 40.dp,
+                            containerColor = palette.mintPanel,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Pasta da cópia externa",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.onSurfaceVariant,
+                            )
+                            Text(
+                                ClearlyStorageFolder,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = palette.onSurface,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = palette.onSurface.copy(alpha = 0.12f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Manter cópia externa",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.onSurface,
+                            )
+                            Text(
+                                "Quando ativa, a opção atualiza clearly.db nessa pasta após cada alteração. O banco interno também é mantido.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.mirroring,
+                            onCheckedChange = { if (it) requestWrite(StorageAction.MIRROR) else onMirroring(false) },
+                            enabled = !saving,
+                            modifier = Modifier.semantics { contentDescription = "Manter cópia externa" },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.onPrimary,
+                                checkedTrackColor = palette.accent,
+                                checkedBorderColor = palette.accent,
+                                uncheckedThumbColor = palette.outline,
+                                uncheckedTrackColor = palette.outlineVariant,
+                                uncheckedBorderColor = palette.outline,
+                            ),
+                        )
+                    }
                 }
-                Text("Quando ativa, a opção atualiza clearly.db nessa pasta após cada alteração. O banco interno também é mantido.",
-                    style = MaterialTheme.typography.bodySmall)
-                if (state.mirrorOutdated) {
-                    Text("A cópia externa está desatualizada.", color = MaterialTheme.colorScheme.error)
-                    TextButton({ requestWrite(StorageAction.RETRY) }, enabled = !saving) { Text("Atualizar cópia") }
-                }
-                TextButton({ requestWrite(StorageAction.EXPORT) }, enabled = !saving) { Text("Exportar backup") }
-                TextButton({
+            }
+            if (state.mirrorOutdated) {
+                Text(
+                    "A cópia externa está desatualizada.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.danger,
+                )
+                PistacheSecondaryButton(
+                    text = "Atualizar cópia",
+                    onClick = { requestWrite(StorageAction.RETRY) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving,
+                )
+            }
+            PistacheSecondaryButton(
+                text = "Exportar backup",
+                onClick = { requestWrite(StorageAction.EXPORT) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
+            PistacheSecondaryButton(
+                text = "Restaurar backup",
+                onClick = {
                     val initialFolder = DocumentsContract.buildDocumentUri(
                         "com.android.externalstorage.documents", "primary:$ClearlyStorageFolder",
                     )
@@ -125,26 +211,70 @@ fun DatabaseStorageDialog(
                         type = "*/*"
                         putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialFolder)
                     })
-                }, enabled = !saving) { Text("Restaurar backup") }
-                if (permissionDenied) Text("Autorize o acesso ao armazenamento para gravar nessa pasta.")
-                if (saving) Text("Aguarde…")
-                message?.let { Text(it) }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
+            if (permissionDenied) {
+                Text(
+                    "Autorize o acesso ao armazenamento para gravar nessa pasta.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.danger,
+                )
+            }
+            if (saving) {
+                Text(
+                    "Aguarde…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onSurfaceVariant,
+                )
+            }
+            message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onSurfaceVariant,
+                )
             }
         },
-        confirmButton = { TextButton(onClose, enabled = !saving) { Text("Concluir") } },
+        actions = {
+            PistachePrimaryButton(
+                text = "Concluir",
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
+        },
     )
     restoreUri?.let { selected ->
-        AlertDialog(
+        PistacheDialog(
             onDismissRequest = { restoreUri = null },
-            title = { Text("Restaurar backup?") },
-            text = { Text("Os registros do Clearly serão substituídos pelos dados do arquivo escolhido.") },
-            confirmButton = {
-                TextButton({
-                    restoreUri = null
-                    onRestore(Uri.parse(selected))
-                }, enabled = !saving) { Text("Restaurar") }
+            title = "Restaurar backup?",
+            icon = ClearlyIcon.WALLET,
+            content = {
+                Text(
+                    "Os registros do Clearly serão substituídos pelos dados do arquivo escolhido.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.onSurfaceVariant,
+                )
             },
-            dismissButton = { TextButton({ restoreUri = null }) { Text("Cancelar") } },
+            actions = {
+                PistacheDangerButton(
+                    text = "Restaurar",
+                    onClick = {
+                        restoreUri = null
+                        onRestore(Uri.parse(selected))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving,
+                    filled = true,
+                )
+                PistacheTextButton(
+                    text = "Cancelar",
+                    onClick = { restoreUri = null },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
         )
     }
 }

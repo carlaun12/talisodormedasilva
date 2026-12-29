@@ -2,23 +2,25 @@ package com.clearly.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -35,18 +38,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clearly.domain.CardInvoice
 import com.clearly.domain.CreditCard
 import com.clearly.domain.SourceType
 import com.clearly.domain.invoiceMonth
 import com.clearly.domain.onDay
 import com.clearly.ui.components.BrazilianLocale
-import com.clearly.ui.components.FormFieldShape
-import com.clearly.ui.components.formFieldColors
-import com.clearly.ui.components.fullLabel
+import com.clearly.ui.components.ClearlyIcon
+import com.clearly.ui.components.FittedAmountText
+import com.clearly.ui.components.FormTextField
+import com.clearly.ui.components.PistacheIconCircle
+import com.clearly.ui.components.PistachePanelShape
+import com.clearly.ui.components.PistachePrimaryButton
+import com.clearly.ui.components.PistacheTextButton
 import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
+import com.clearly.ui.components.pistachePalette
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
@@ -404,25 +414,23 @@ internal fun CardInvoiceEditor(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     paidMonths: Set<YearMonth> = emptySet(),
+    showDayFields: Boolean = true,
 ) {
+    val palette = pistachePalette()
     val closingError = validation.errors[Field.CLOSING_DAY]?.takeIf { submitted }
     val dueError = validation.errors[Field.DUE_DAY]?.takeIf { submitted }
     val firstError = validation.errors[Field.FIRST_INVOICE]?.takeIf { submitted }
     val lastError = validation.errors[Field.LAST_INVOICE]?.takeIf { submitted }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            "Faturas",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val sideBySide = maxWidth >= 440.dp && LocalDensity.current.fontScale <= 1.3f
+            val sideBySide = maxWidth >= 300.dp && LocalDensity.current.fontScale <= 1.3f
             val closingField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 InvoiceTextField(
                     value = closingDay,
                     onValueChange = { onClosingDayChange(invoiceDayDigits(it)) },
-                    label = fieldLabel(Field.CLOSING_DAY, SourceType.CARD),
+                    label = visualFieldLabel(Field.CLOSING_DAY, SourceType.CARD),
+                    placeholder = "dd",
                     error = closingError,
                     enabled = enabled,
                     keyboardType = KeyboardType.Number,
@@ -433,7 +441,8 @@ internal fun CardInvoiceEditor(
                 InvoiceTextField(
                     value = dueDay,
                     onValueChange = { onDueDayChange(invoiceDayDigits(it)) },
-                    label = fieldLabel(Field.DUE_DAY, SourceType.CARD),
+                    label = visualFieldLabel(Field.DUE_DAY, SourceType.CARD),
+                    placeholder = "dd",
                     error = dueError,
                     enabled = enabled,
                     keyboardType = KeyboardType.Number,
@@ -444,7 +453,7 @@ internal fun CardInvoiceEditor(
                 InvoiceTextField(
                     value = firstInvoice,
                     onValueChange = { onFirstInvoiceChange(invoiceMonthDigits(it)) },
-                    label = fieldLabel(Field.FIRST_INVOICE, SourceType.CARD),
+                    label = visualFieldLabel(Field.FIRST_INVOICE, SourceType.CARD),
                     placeholder = "MM/AAAA",
                     error = firstError,
                     help = "Formato MM/AAAA. Pode ser uma fatura anterior ainda não paga.",
@@ -459,7 +468,7 @@ internal fun CardInvoiceEditor(
                 InvoiceTextField(
                     value = lastInvoice,
                     onValueChange = { onLastInvoiceChange(invoiceMonthDigits(it)) },
-                    label = fieldLabel(Field.LAST_INVOICE, SourceType.CARD),
+                    label = visualFieldLabel(Field.LAST_INVOICE, SourceType.CARD),
                     placeholder = "MM/AAAA",
                     error = lastError,
                     help = if (lastInvoice.isBlank() && suggested != null) {
@@ -474,20 +483,24 @@ internal fun CardInvoiceEditor(
                 )
             }
             if (sideBySide) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        closingField(Modifier.weight(1f))
-                        dueField(Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showDayFields) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            closingField(Modifier.weight(1f))
+                            dueField(Modifier.weight(1f))
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         firstField(Modifier.weight(1f))
                         lastField(Modifier.weight(1f))
                     }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    closingField(Modifier.fillMaxWidth())
-                    dueField(Modifier.fillMaxWidth())
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showDayFields) {
+                        closingField(Modifier.fillMaxWidth())
+                        dueField(Modifier.fillMaxWidth())
+                    }
                     firstField(Modifier.fillMaxWidth())
                     lastField(Modifier.fillMaxWidth())
                 }
@@ -496,32 +509,41 @@ internal fun CardInvoiceEditor(
 
         validation.purchaseMonth?.let { purchaseMonth ->
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+                shape = PistachePanelShape,
+                color = palette.mintSoft,
+                contentColor = palette.onSurface,
             ) {
-                Column(
+                Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Text(
-                        "Compras de hoje entram na fatura de ${invoiceMonthLongLabel(purchaseMonth)}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    PistacheIconCircle(
+                        icon = ClearlyIcon.CALENDAR_MONTH,
+                        size = 36.dp,
+                        containerColor = palette.mintPanel,
                     )
-                    val note = when {
-                        validation.firstMonth == null -> null
-                        purchaseMonth < validation.firstMonth ->
-                            "Ela é anterior à primeira fatura selecionada. Ajuste a primeira fatura para incluí-la."
-                        validation.lastMonth != null && purchaseMonth > validation.lastMonth ->
-                            "Ela é posterior à última fatura selecionada."
-                        else -> null
-                    }
-                    if (note != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            note,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                            "Compras de hoje entram na fatura de ${invoiceMonthLongLabel(purchaseMonth)}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.onSurface,
                         )
+                        val note = when {
+                            validation.firstMonth == null -> null
+                            purchaseMonth < validation.firstMonth ->
+                                "Ela é anterior à primeira fatura selecionada. Ajuste a primeira fatura para incluí-la."
+                            validation.lastMonth != null && purchaseMonth > validation.lastMonth ->
+                                "Ela é posterior à última fatura selecionada."
+                            else -> null
+                        }
+                        if (note != null) {
+                            Text(
+                                note,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -531,7 +553,7 @@ internal fun CardInvoiceEditor(
             Text(
                 outsideInvoicesMessage(validation.outsidePositiveMonths),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = palette.danger,
             )
         }
 
@@ -540,23 +562,21 @@ internal fun CardInvoiceEditor(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     "Valores por mês",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = palette.onSurface,
                 )
                 Text(
                     "Deixe o valor em branco para contar como R$ 0,00.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.onSurfaceVariant,
                 )
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val stackAmountRow = maxWidth < 300.dp || LocalDensity.current.fontScale > 1.3f
-                val dueDayValue = validation.dueDay ?: 1
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val stackAmountRow = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     payableMonths.forEach { month ->
                         InvoiceAmountInput(
                             month = month,
-                            dueDate = month.onDay(dueDayValue),
                             value = amountInputs[month].orEmpty(),
                             onValueChange = { onAmountChange(month, it) },
                             error = validation.monthErrors[month]?.takeIf { submitted },
@@ -570,20 +590,28 @@ internal fun CardInvoiceEditor(
                 }
             }
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = PistachePanelShape,
+                color = palette.mintPanel,
+                contentColor = palette.onSurface,
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text("Total comprometido", style = MaterialTheme.typography.titleSmall)
-                    Text(money(validation.total), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Total comprometido",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.onSurface.copy(alpha = 0.78f),
+                    )
+                    FittedAmountText(
+                        amount = validation.total,
+                        color = palette.onSurface,
+                        maxFontSizeSp = 26f,
+                    )
                 }
             }
             validation.totalError?.takeIf { submitted }?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = palette.danger)
             }
         }
     }
@@ -605,27 +633,23 @@ private fun InvoiceTextField(
     help: String? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    OutlinedTextField(
+    FormTextField(
         value = value,
         onValueChange = onValueChange,
+        label = label,
+        modifier = modifier,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth(),
-        label = { Text(label) },
-        placeholder = placeholder?.let { { Text(it) } },
-        isError = error != null,
-        supportingText = (error ?: help)?.let { { Text(it) } },
+        error = error,
+        help = help,
+        placeholder = placeholder,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = visualTransformation,
-        singleLine = true,
-        shape = FormFieldShape,
-        colors = formFieldColors(),
     )
 }
 
 @Composable
 private fun InvoiceAmountInput(
     month: YearMonth,
-    dueDate: LocalDate,
     value: String,
     onValueChange: (String) -> Unit,
     error: String?,
@@ -635,18 +659,16 @@ private fun InvoiceAmountInput(
     stacked: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val container = if (highlighted) {
-        modifier.clip(MaterialTheme.shapes.small)
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    } else modifier
+    val palette = pistachePalette()
+    val background = if (highlighted) palette.mintSoft else Color.Transparent
+    val container = modifier
+        .clip(MaterialTheme.shapes.medium)
+        .background(background)
+        .padding(horizontal = 8.dp, vertical = 4.dp)
 
-    Column(
-        container,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (stacked) {
-            InvoiceMonthDetails(month, dueDate, highlighted)
+    if (stacked) {
+        Column(container, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            InvoiceMonthDetails(month, highlighted)
             InvoiceAmountField(
                 value = value,
                 onValueChange = onValueChange,
@@ -655,50 +677,70 @@ private fun InvoiceAmountInput(
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
             )
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    InvoiceMonthDetails(month, dueDate, highlighted)
-                }
-                InvoiceAmountField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    error = error,
-                    paid = paid,
-                    enabled = enabled,
-                    modifier = Modifier.width(168.dp),
-                )
-            }
+        }
+    } else {
+        Row(
+            container,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            InvoiceMonthDetails(month, highlighted, Modifier.weight(1f))
+            InvoiceAmountField(
+                value = value,
+                onValueChange = onValueChange,
+                error = error,
+                paid = paid,
+                enabled = enabled,
+                modifier = Modifier.width(140.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun InvoiceMonthDetails(month: YearMonth, dueDate: LocalDate, highlighted: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(formatInvoiceMonth(month), style = MaterialTheme.typography.titleSmall)
+private fun InvoiceMonthDetails(month: YearMonth, highlighted: Boolean, modifier: Modifier = Modifier) {
+    val palette = pistachePalette()
+    val monthName = month.month.getDisplayName(TextStyle.FULL, BrazilianLocale)
+        .replaceFirstChar { it.uppercaseChar() }
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PistacheIconCircle(
+            icon = ClearlyIcon.CALENDAR_MONTH,
+            size = 34.dp,
+            containerColor = palette.mintPanel,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = monthName,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = month.year.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.onSurfaceVariant,
+                )
+            }
             if (highlighted) {
                 Text(
-                    "Compras de hoje",
+                    text = "Compras de hoje",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = palette.accent,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
         }
-        Text(
-            "Vence ${dueDate.fullLabel()}",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -711,23 +753,20 @@ private fun InvoiceAmountField(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    FormTextField(
         value = if (paid) "" else value,
         onValueChange = { if (!paid) onValueChange(it.take(80)) },
         enabled = enabled && !paid,
         modifier = modifier,
-        label = { Text(if (paid) "Fatura paga" else "Valor") },
-        placeholder = if (paid) null else { { Text("0,00") } },
-        prefix = if (paid) null else { { Text("R$") } },
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        label = if (paid) "Fatura paga" else "Valor",
+        placeholder = if (paid) null else "0,00",
+        prefix = if (paid) null else "R$",
+        error = error,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        shape = FormFieldShape,
-        colors = formFieldColors(),
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CardInvoiceDialog(
     card: CreditCard,
@@ -762,59 +801,93 @@ internal fun CardInvoiceDialog(
         paidMonths = paidMonths,
     )
 
-    AlertDialog(
+    val palette = pistachePalette()
+    ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("Editar faturas") },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = palette.surface,
+        contentColor = palette.onSurface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(card.name, style = MaterialTheme.typography.titleSmall)
-                CardInvoiceEditor(
-                    closingDay = closingDay,
-                    onClosingDayChange = { closingDay = it },
-                    dueDay = dueDay,
-                    onDueDayChange = { dueDay = it },
-                    firstInvoice = effectiveFirst,
-                    onFirstInvoiceChange = {
-                        firstAuto = false
-                        firstInvoice = it
-                    },
-                    lastInvoice = lastInvoice,
-                    onLastInvoiceChange = { lastInvoice = it },
-                    amountInputs = amountInputs,
-                    onAmountChange = { month, input ->
-                        amountValues = HashMap(amountValues).apply {
-                            put(invoiceAmountKey(month), input)
-                        }
-                    },
-                    validation = validation,
-                    submitted = submitted,
-                    enabled = !saving,
-                    paidMonths = paidMonths,
+                PistacheIconCircle(
+                    icon = ClearlyIcon.CREDIT_CARD,
+                    size = 44.dp,
+                    containerColor = palette.mintSoft,
                 )
-                if (error != null) {
-                    Text(error, color = MaterialTheme.colorScheme.error)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Editar faturas",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 26.sp,
+                            lineHeight = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                        color = palette.onSurface,
+                    )
+                    Text(
+                        card.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceVariant,
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton({
-                submitted = true
-                if (validation.isValid) {
-                    val closing = validation.closingDay
-                    val due = validation.dueDay
-                    if (closing != null && due != null) {
-                        onSave(closing, due, validation.invoices)
+            CardInvoiceEditor(
+                closingDay = closingDay,
+                onClosingDayChange = { closingDay = it },
+                dueDay = dueDay,
+                onDueDayChange = { dueDay = it },
+                firstInvoice = effectiveFirst,
+                onFirstInvoiceChange = {
+                    firstAuto = false
+                    firstInvoice = it
+                },
+                lastInvoice = lastInvoice,
+                onLastInvoiceChange = { lastInvoice = it },
+                amountInputs = amountInputs,
+                onAmountChange = { month, input ->
+                    amountValues = HashMap(amountValues).apply {
+                        put(invoiceAmountKey(month), input)
                     }
-                }
-            }, enabled = !saving) {
-                Text(if (saving) "Salvando…" else "Salvar")
+                },
+                validation = validation,
+                submitted = submitted,
+                enabled = !saving,
+                paidMonths = paidMonths,
+            )
+            if (error != null) {
+                Text(error, color = palette.danger)
             }
-        },
-        dismissButton = {
-            TextButton(onDismiss, enabled = !saving) { Text("Cancelar") }
-        },
-    )
+            PistachePrimaryButton(
+                text = if (saving) "Salvando…" else "Salvar",
+                onClick = {
+                    submitted = true
+                    if (validation.isValid) {
+                        val closing = validation.closingDay
+                        val due = validation.dueDay
+                        if (closing != null && due != null) {
+                            onSave(closing, due, validation.invoices)
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !saving,
+            )
+            PistacheTextButton(
+                text = "Cancelar",
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+                enabled = !saving,
+            )
+        }
+    }
 }

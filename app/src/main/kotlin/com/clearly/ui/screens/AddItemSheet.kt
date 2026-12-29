@@ -1,37 +1,54 @@
 package com.clearly.ui.screens
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Frequency
@@ -50,14 +67,16 @@ import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.BankInput
 import com.clearly.ui.components.DueDateDigitCount
 import com.clearly.ui.components.DueDateMask
-import com.clearly.ui.components.FormFieldShape
+import com.clearly.ui.components.FormTextField
+import com.clearly.ui.components.PistachePrimaryButton
+import com.clearly.ui.components.PistacheTextButton
 import com.clearly.ui.components.SegmentedTabs
 import com.clearly.ui.components.dueDateDigits
-import com.clearly.ui.components.formFieldColors
 import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.components.parseDateInput
+import com.clearly.ui.components.pistachePalette
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -82,15 +101,11 @@ internal enum class Field(val title: String, val keyboard: KeyboardType) {
 
 private val CurrencyFields = setOf(Field.RECEIVED, Field.PAYMENT, Field.LIMIT, Field.AMOUNT)
 private val DueDateFields = setOf(Field.DUE, Field.FIRST_DUE)
+private val PinnedFooterMinHeight = 520.dp
+private val InlineActionsMinWidth = 320.dp
 
-internal fun fields(type: SourceType) = when (type) {
-    SourceType.LOAN -> formSections(type).flatMap { it.rows.flatten() }
-    SourceType.CARD -> listOf(
-        Field.NAME, Field.BANK, Field.LAST4, Field.LIMIT,
-        Field.CLOSING_DAY, Field.DUE_DAY, Field.FIRST_INVOICE, Field.LAST_INVOICE,
-    )
-    SourceType.RECURRING -> listOf(Field.NAME, Field.CATEGORY, Field.AMOUNT, Field.DUE)
-}
+internal fun fields(type: SourceType): List<Field> =
+    (0 until AddItemStepCount).flatMap { step -> fieldsForStep(type, step) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,30 +120,108 @@ fun AddItemSheet(
     bankSuggestions: List<String> = emptyList(),
     today: LocalDate = LocalDate.now(),
 ) {
+    val palette = pistachePalette()
     var type by rememberSaveable { mutableStateOf(initialType) }
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = palette.surface,
+        contentColor = palette.onSurface,
     ) {
-        Column(
-            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(if (recurringToEdit == null) "Adicionar item" else "Editar recorrência",
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-            if (recurringToEdit == null) SegmentedTabs(type, { if (!saving) type = it })
-            key(type, recurringToEdit?.id) {
-                if (isCardManagementBlocked(type)) {
-                    CardsUnavailableNotice()
-                } else {
-                    ItemForm(type, saving, error, onSave, recurringToEdit, lastPaidDueDate, bankSuggestions, today)
+        val sheetScrollState = rememberScrollState()
+        val formScrollState = rememberScrollState()
+        BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
+            // Em pouca altura (teclado aberto ou tela curta) o formulário inteiro rola
+            // junto com o cabeçalho para manter campos e ações alcançáveis.
+            val compactLayout = maxHeight < PinnedFooterMinHeight
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (compactLayout) Modifier.verticalScroll(sheetScrollState) else Modifier)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (recurringToEdit == null) "Adicionar item" else "Editar recorrência",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 28.sp,
+                            lineHeight = 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                        color = palette.onSurface,
+                    )
+                    CloseSheetButton(enabled = !saving, onClick = onDismiss)
+                }
+                if (recurringToEdit == null) SegmentedTabs(type, { if (!saving) type = it })
+                key(type, recurringToEdit?.id) {
+                    if (isCardManagementBlocked(type)) {
+                        CardsUnavailableNotice()
+                    } else {
+                        ItemForm(
+                            type = type,
+                            saving = saving,
+                            error = error,
+                            onSave = onSave,
+                            recurringToEdit = recurringToEdit,
+                            lastPaidDueDate = lastPaidDueDate,
+                            bankSuggestions = bankSuggestions,
+                            today = today,
+                            scrollState = if (compactLayout) sheetScrollState else formScrollState,
+                            pinFooter = !compactLayout,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun CloseSheetButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = pistachePalette()
+    Box(
+        modifier.size(48.dp).clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Fechar" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(palette.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(16.dp)) {
+                val stroke = 2.2.dp.toPx()
+                val tint = palette.onSurfaceVariant
+                drawLine(
+                    tint,
+                    Offset(size.width * 0.18f, size.height * 0.18f),
+                    Offset(size.width * 0.82f, size.height * 0.82f),
+                    stroke,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    tint,
+                    Offset(size.width * 0.82f, size.height * 0.18f),
+                    Offset(size.width * 0.18f, size.height * 0.82f),
+                    stroke,
+                    StrokeCap.Round,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ItemForm(
     type: SourceType,
@@ -139,7 +232,12 @@ private fun ItemForm(
     lastPaidDueDate: LocalDate?,
     bankSuggestions: List<String>,
     today: LocalDate,
+    scrollState: ScrollState,
+    pinFooter: Boolean,
 ) {
+    val palette = pistachePalette()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var values by rememberSaveable {
         mutableStateOf(hashMapOf<String, String>().apply {
             recurringToEdit?.let { expense ->
@@ -150,7 +248,8 @@ private fun ItemForm(
             }
         })
     }
-    var submitted by rememberSaveable { mutableStateOf(false) }
+    var step by rememberSaveable { mutableStateOf(0) }
+    var stepSubmitted by rememberSaveable { mutableStateOf(false) }
     var frequency by rememberSaveable { mutableStateOf(recurringToEdit?.frequency ?: Frequency.MONTHLY) }
     var amountMode by rememberSaveable { mutableStateOf(recurringToEdit?.amountMode ?: RecurringAmountMode.FIXED) }
     var firstInvoiceAuto by rememberSaveable { mutableStateOf(type == SourceType.CARD) }
@@ -163,148 +262,239 @@ private fun ItemForm(
         HashMap(values).apply { put(Field.FIRST_INVOICE.name, suggestedFirstDigits) }
     } else values
     val form = validate(type, effectiveValues, frequency, amountMode, lastPaidDueDate, today)
+    val stepFields = fieldsForStep(type, step)
+    val stepErrors = errorsForStep(type, step, form.errors)
+    val invoiceValid = form.cardInvoice?.isValid ?: true
+    val advance = {
+        stepSubmitted = true
+        if (canAdvanceStep(type, step, form.errors)) {
+            step = nextStep(step)
+            stepSubmitted = false
+        }
+    }
+    val submit = {
+        stepSubmitted = true
+        if (canSubmitStep(step, form.errors, invoiceValid)) {
+            form.source?.let(onSave)
+        } else {
+            firstStepWithErrors(type, form.errors)?.let { errorStep ->
+                if (errorStep != step) step = errorStep
+            }
+        }
+    }
+    LaunchedEffect(step) {
+        scrollState.scrollTo(0)
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+    val primaryText = when {
+        saving -> "Salvando…"
+        isLastStep(step) -> finalActionLabel(type, recurringToEdit != null)
+        else -> "Continuar →"
+    }
+    val onPrimary: () -> Unit = { if (isLastStep(step)) submit() else advance() }
+    val onBack: (() -> Unit)? = if (step > 0) {
+        {
+            step = previousStep(step)
+            stepSubmitted = false
+        }
+    } else null
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sideBySide = maxWidth >= 440.dp && LocalDensity.current.fontScale <= 1.3f
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            formSections(type).forEach { section ->
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    section.title?.let { title ->
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .then(if (pinFooter) Modifier.weight(1f, fill = false) else Modifier)
+                .fillMaxWidth()
+                .then(if (pinFooter) Modifier.verticalScroll(scrollState) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AddItemStepProgress(step)
+            AddItemStepIllustration(
+                type = type,
+                step = step,
+                modifier = Modifier.fillMaxWidth().height(112.dp),
+            )
+            Text(
+                text = stepQuestion(type, step),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 23.sp,
+                    lineHeight = 29.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+                color = palette.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (type == SourceType.CARD && step == LastAddItemStep) {
+                    form.cardInvoice?.let { invoice ->
+                        CardInvoiceEditor(
+                            closingDay = effectiveValues[Field.CLOSING_DAY.name].orEmpty(),
+                            onClosingDayChange = { input ->
+                                values = HashMap(values).apply { put(Field.CLOSING_DAY.name, input) }
+                            },
+                            dueDay = effectiveValues[Field.DUE_DAY.name].orEmpty(),
+                            onDueDayChange = { input ->
+                                values = HashMap(values).apply { put(Field.DUE_DAY.name, input) }
+                            },
+                            firstInvoice = effectiveValues[Field.FIRST_INVOICE.name].orEmpty(),
+                            onFirstInvoiceChange = { input ->
+                                firstInvoiceAuto = false
+                                values = HashMap(values).apply { put(Field.FIRST_INVOICE.name, input) }
+                            },
+                            lastInvoice = effectiveValues[Field.LAST_INVOICE.name].orEmpty(),
+                            onLastInvoiceChange = { input ->
+                                values = HashMap(values).apply { put(Field.LAST_INVOICE.name, input) }
+                            },
+                            amountInputs = parseInvoiceAmountInputs(effectiveValues),
+                            onAmountChange = { month, input ->
+                                values = HashMap(values).apply { put(invoiceAmountKey(month), input) }
+                            },
+                            validation = invoice,
+                            submitted = stepSubmitted,
+                            enabled = !saving,
+                            showDayFields = false,
                         )
                     }
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        section.rows.forEach { row ->
-                            FieldRow(row, sideBySide) { field, fieldModifier ->
-                                FormField(
-                                    field = field,
-                                    type = type,
-                                    value = effectiveValues[field.name].orEmpty(),
-                                    label = fieldLabel(field, type, amountMode),
-                                    placeholder = if (type == SourceType.CARD && field == Field.NAME) {
-                                        cardNamePlaceholder(
-                                            values[Field.BANK.name].orEmpty(),
-                                            values[Field.LAST4.name].orEmpty(),
-                                        )
-                                    } else null,
-                                    message = if (submitted) form.errors[field] else null,
-                                    help = if (field == Field.AMOUNT && amountMode == RecurringAmountMode.AUTOMATIC) {
-                                        "Usa a média dos últimos 3 valores reais."
-                                    } else null,
-                                    enabled = !saving,
-                                    amountMode = amountMode,
-                                    onAmountModeChange = { amountMode = it },
-                                    onValueChange = { input ->
-                                        values = HashMap(values).apply { put(field.name, input) }
-                                    },
-                                    bankSuggestions = bankSuggestions,
-                                    modifier = fieldModifier,
+                } else {
+                    stepFields.forEach { field ->
+                        FormField(
+                            field = field,
+                            type = type,
+                            value = effectiveValues[field.name].orEmpty(),
+                            label = visualFieldLabel(field, type, amountMode),
+                            placeholder = if (type == SourceType.CARD && field == Field.NAME) {
+                                cardNamePlaceholder(
+                                    values[Field.BANK.name].orEmpty(),
+                                    values[Field.LAST4.name].orEmpty(),
                                 )
-                            }
+                            } else null,
+                            message = stepErrors[field]?.takeIf { stepSubmitted },
+                            help = if (field == Field.AMOUNT && amountMode == RecurringAmountMode.AUTOMATIC) {
+                                "Usa a média dos últimos 3 valores reais."
+                            } else null,
+                            enabled = !saving,
+                            amountMode = amountMode,
+                            onAmountModeChange = { amountMode = it },
+                            onValueChange = { input ->
+                                values = HashMap(values).apply { put(field.name, input) }
+                            },
+                            bankSuggestions = bankSuggestions,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (type == SourceType.RECURRING && step == LastAddItemStep && field == Field.DUE) {
+                            FrequencyPicker(frequency, !saving) { frequency = it }
                         }
                     }
                 }
             }
-            if (type == SourceType.CARD) {
-                form.cardInvoice?.let { invoice ->
-                    CardInvoiceEditor(
-                        closingDay = effectiveValues[Field.CLOSING_DAY.name].orEmpty(),
-                        onClosingDayChange = { input ->
-                            values = HashMap(values).apply { put(Field.CLOSING_DAY.name, input) }
-                        },
-                        dueDay = effectiveValues[Field.DUE_DAY.name].orEmpty(),
-                        onDueDayChange = { input ->
-                            values = HashMap(values).apply { put(Field.DUE_DAY.name, input) }
-                        },
-                        firstInvoice = effectiveValues[Field.FIRST_INVOICE.name].orEmpty(),
-                        onFirstInvoiceChange = { input ->
-                            firstInvoiceAuto = false
-                            values = HashMap(values).apply { put(Field.FIRST_INVOICE.name, input) }
-                        },
-                        lastInvoice = effectiveValues[Field.LAST_INVOICE.name].orEmpty(),
-                        onLastInvoiceChange = { input ->
-                            values = HashMap(values).apply { put(Field.LAST_INVOICE.name, input) }
-                        },
-                        amountInputs = parseInvoiceAmountInputs(effectiveValues),
-                        onAmountChange = { month, input ->
-                            values = HashMap(values).apply { put(invoiceAmountKey(month), input) }
-                        },
-                        validation = invoice,
-                        submitted = submitted,
-                        enabled = !saving,
+            Text(
+                text = stepLegend(type, step, editing = recurringToEdit != null),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (!pinFooter) {
+                FormFooter(error, primaryText, onPrimary, onBack, enabled = !saving)
+            }
+        }
+        if (pinFooter) {
+            FormFooter(error, primaryText, onPrimary, onBack, enabled = !saving)
+        }
+    }
+}
+
+@Composable
+private fun FormFooter(
+    error: String?,
+    primaryText: String,
+    onPrimary: () -> Unit,
+    onBack: (() -> Unit)?,
+    enabled: Boolean,
+) {
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (error != null) {
+            Text(
+                text = error,
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (onBack != null && maxWidth >= InlineActionsMinWidth) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PistacheTextButton(
+                        text = "← Voltar",
+                        onClick = onBack,
+                        enabled = enabled,
+                    )
+                    PistachePrimaryButton(
+                        text = primaryText,
+                        onClick = onPrimary,
+                        modifier = Modifier.weight(1f),
+                        enabled = enabled,
                     )
                 }
-            }
-            if (type == SourceType.RECURRING) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Frequência",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            } else {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PistachePrimaryButton(
+                        text = primaryText,
+                        onClick = onPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = enabled,
                     )
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Frequency.entries.forEach { option ->
-                            FilterChip(frequency == option, { frequency = option },
-                                label = { Text(option.label) }, enabled = !saving)
-                        }
+                    if (onBack != null) {
+                        PistacheTextButton(
+                            text = "← Voltar",
+                            onClick = onBack,
+                            enabled = enabled,
+                        )
                     }
                 }
-            }
-            if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-            Button(
-                onClick = {
-                    submitted = true
-                    form.source?.let(onSave)
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                enabled = !saving,
-            ) {
-                Text(when {
-                    saving -> "Salvando…"
-                    recurringToEdit != null -> "Salvar alterações"
-                    else -> "Adicionar ${type.singular.lowercase()}"
-                })
             }
         }
     }
 }
 
-private data class FormSection(val title: String?, val rows: List<List<Field>>)
-
-private fun formSections(type: SourceType): List<FormSection> = when (type) {
-    SourceType.LOAN -> listOf(
-        FormSection("Identificação", listOf(listOf(Field.LOAN_NAME, Field.BANK))),
-        FormSection("Valores", listOf(listOf(Field.RECEIVED, Field.PAYMENT))),
-        FormSection("Parcelamento", listOf(listOf(Field.TOTAL, Field.PAID), listOf(Field.FIRST_DUE))),
-    )
-    SourceType.CARD -> listOf(
-        FormSection("Identificação", listOf(listOf(Field.NAME, Field.BANK))),
-        FormSection("Dados do cartão", listOf(listOf(Field.LAST4, Field.LIMIT))),
-    )
-    SourceType.RECURRING -> listOf(
-        FormSection(null, listOf(Field.NAME, Field.CATEGORY, Field.AMOUNT, Field.DUE).map { listOf(it) }),
-    )
-}
-
 @Composable
-private fun FieldRow(
-    fields: List<Field>,
-    sideBySide: Boolean,
-    content: @Composable (Field, Modifier) -> Unit,
+private fun FrequencyPicker(
+    frequency: Frequency,
+    enabled: Boolean,
+    onFrequencyChange: (Frequency) -> Unit,
 ) {
-    if (sideBySide && fields.size > 1) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            fields.forEach { field -> content(field, Modifier.weight(1f)) }
-        }
-    } else {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            fields.forEach { field -> content(field, Modifier.fillMaxWidth()) }
+    val palette = pistachePalette()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Frequência",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.onSurfaceVariant,
+        )
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Frequency.entries.forEach { option ->
+                FilterChip(
+                    frequency == option,
+                    { onFrequencyChange(option) },
+                    label = { Text(option.label) },
+                    enabled = enabled,
+                )
+            }
         }
     }
 }
@@ -341,36 +531,48 @@ private fun FormField(
             )
         } else {
             val isDueDate = field in DueDateFields
+            val isDay = field == Field.CLOSING_DAY || field == Field.DUE_DAY
+            val isInvoiceMonth = field == Field.FIRST_INVOICE || field == Field.LAST_INVOICE
+            val isLast4 = field == Field.LAST4
             val fieldPlaceholder: String? = when {
                 type == SourceType.CARD && field == Field.NAME -> placeholder
                 isDueDate -> "dd/mm/aaaa"
+                isDay -> "dd"
+                isInvoiceMonth -> "MM/AAAA"
                 else -> null
             }
-            val placeholderContent: (@Composable () -> Unit)? = fieldPlaceholder?.let { hint ->
-                { Text(hint) }
+            val displayValue = when {
+                isDueDate -> dueDateDigits(value).take(DueDateDigitCount)
+                isDay -> invoiceDayDigits(value)
+                isInvoiceMonth -> invoiceMonthDigits(value)
+                else -> value
             }
-            val prefix: (@Composable () -> Unit)? = if (field in CurrencyFields) {
-                { Text("R$") }
-            } else null
-            OutlinedTextField(
-                value = if (isDueDate) dueDateDigits(value).take(DueDateDigitCount) else value,
+            FormTextField(
+                value = displayValue,
                 onValueChange = { input ->
-                    val updated = if (isDueDate) dueDateDigits(input).takeIf { it.length <= DueDateDigitCount }
-                    else input.take(80)
-                    if (updated != null) onValueChange(updated)
+                    when {
+                        isDueDate -> dueDateDigits(input)
+                            .takeIf { it.length <= DueDateDigitCount }
+                            ?.let(onValueChange)
+                        isDay -> onValueChange(invoiceDayDigits(input))
+                        isInvoiceMonth -> onValueChange(invoiceMonthDigits(input))
+                        isLast4 -> onValueChange(input.filter { it in '0'..'9' }.take(4))
+                        else -> onValueChange(input.take(80))
+                    }
                 },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(label) },
-                placeholder = placeholderContent,
-                prefix = prefix,
-                isError = message != null,
-                supportingText = (message ?: help)?.let { { Text(it) } },
+                label = label,
+                placeholder = fieldPlaceholder,
+                error = message,
+                help = help,
+                prefix = if (field in CurrencyFields) "R$" else null,
                 keyboardOptions = KeyboardOptions(keyboardType = field.keyboard),
-                visualTransformation = if (isDueDate) DueDateMask else VisualTransformation.None,
-                singleLine = true,
-                shape = FormFieldShape,
-                colors = formFieldColors(),
+                visualTransformation = when {
+                    isDueDate -> DueDateMask
+                    isInvoiceMonth -> InvoiceMonthMask
+                    else -> VisualTransformation.None
+                },
             )
         }
     }
@@ -413,6 +615,23 @@ private fun cardNamePlaceholder(bank: String, last4: String): String {
     val bankHint = normalizeBank(bank).ifEmpty { "Banco" }
     val last4Hint = last4.trim().takeIf { it.length == 4 } ?: "0012"
     return automaticCardName(bankHint, last4Hint)
+}
+
+internal fun visualFieldLabel(
+    field: Field,
+    type: SourceType,
+    amountMode: RecurringAmountMode = RecurringAmountMode.FIXED,
+): String = when {
+    type == SourceType.LOAN && field == Field.LOAN_NAME -> "Nome do empréstimo"
+    type == SourceType.LOAN && field == Field.FIRST_DUE -> "Primeiro vencimento"
+    type == SourceType.CARD && field == Field.NAME -> "Nome (opcional)"
+    type == SourceType.CARD && field == Field.LAST4 -> "Últimos 4 dígitos"
+    type == SourceType.CARD && field == Field.LIMIT -> "Limite total"
+    type == SourceType.CARD && field == Field.CLOSING_DAY -> "Fechamento"
+    type == SourceType.CARD && field == Field.DUE_DAY -> "Vencimento"
+    type == SourceType.CARD && field == Field.FIRST_INVOICE -> "1ª fatura"
+    type == SourceType.CARD && field == Field.LAST_INVOICE -> "Última fatura"
+    else -> fieldLabel(field, type, amountMode)
 }
 
 internal fun fieldLabel(

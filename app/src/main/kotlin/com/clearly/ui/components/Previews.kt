@@ -3,6 +3,7 @@ package com.clearly.ui.components
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -72,7 +73,11 @@ private fun WeekStripPreview() = PreviewFrame { WeekStrip(demoDate, demoDate.plu
 
 @ClearlyPreviews
 @Composable
-private fun BottomNavBarPreview() = ClearlyTheme { BottomNavBar(Destination.HOME, {}, {}) }
+private fun BottomNavBarPreview() = ClearlyTheme {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        BottomNavBar(Destination.LOANS, {})
+    }
+}
 
 @ClearlyPreviews
 @Composable
