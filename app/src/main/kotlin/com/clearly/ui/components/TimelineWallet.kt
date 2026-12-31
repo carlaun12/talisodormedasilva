@@ -1,12 +1,14 @@
 package com.clearly.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,10 +38,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -254,32 +257,87 @@ fun StackedCardsWallet(
     if (cards.isEmpty()) return
     val cardIds = cards.map { it.id }
     var selectedId by rememberSaveable { mutableStateOf(cards.first().id) }
-    val selectedIndex = selectedCardIndex(cards, selectedId)
-    val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { cards.size })
-    val scope = rememberCoroutineScope()
-    val latestCards by rememberUpdatedState(cards)
-
-    LaunchedEffect(cardIds) {
-        val current = latestCards
-        if (current.isEmpty()) return@LaunchedEffect
-        val index = selectedCardIndex(current, selectedId, pagerState.currentPage)
-        val targetId = current[index].id
-        if (selectedId != targetId) selectedId = targetId
-        if (pagerState.currentPage != index) pagerState.scrollToPage(index)
+    val activeSelectedId = selectedId.takeIf { id -> cards.any { it.id == id } } ?: cards.first().id
+    key(cardIds) {
+        StackedCardsWalletContent(
+            cards = cards,
+            selectedId = activeSelectedId,
+            onSelectedIdChange = { selectedId = it },
+            utilization = utilization,
+            onOpen = onOpen,
+            onEditInvoices = onEditInvoices,
+            modifier = modifier,
+        )
     }
-    LaunchedEffect(pagerState) {
+}
+
+@Composable
+private fun StackedCardsWalletContent(
+    cards: List<CreditCard>,
+    selectedId: Long,
+    onSelectedIdChange: (Long) -> Unit,
+    utilization: (CreditCard) -> Double,
+    onOpen: (CreditCard) -> Unit,
+    onEditInvoices: (CreditCard) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val initialCardIndex = selectedCardIndex(cards, selectedId)
+    val initialPage = if (cards.size > 1) {
+        virtualPageForCardIndex(initialCardIndex, cards.size)
+    } else {
+        0
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { if (cards.size > 1) cards.size * CardCarouselCycleCount else 1 },
+    )
+    val selectedIndex = selectedCardIndex(
+        cards = cards,
+        selectedId = selectedId,
+        fallbackIndex = if (cards.size > 1) cardIndexAtPage(pagerState.currentPage, cards.size) else 0,
+    )
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            latestCards.getOrNull(page)?.let { card ->
-                if (selectedId != card.id) selectedId = card.id
+            if (cards.size > 1) {
+                val settledIndex = cardIndexAtPage(page, cards.size)
+                onSelectedIdChange(cards[settledIndex].id)
+                recenteredVirtualPage(page, cards.size)?.let { centeredPage ->
+                    pagerState.scrollToPage(centeredPage)
+                }
+            } else {
+                onSelectedIdChange(cards.first().id)
             }
         }
     }
 
     val selectIndex: (Int) -> Unit = { index ->
-        if (index in cards.indices) {
-            selectedId = cards[index].id
+        if (index in cards.indices && cards.size > 1) {
+            val targetPage = nearestVirtualPageToCard(
+                currentPage = pagerState.currentPage,
+                targetCardIndex = index,
+                cardCount = cards.size,
+            )
+            if (pagerState.currentPage != targetPage) {
+                scope.launch {
+                    pagerState.animateScrollToPage(
+                        page = targetPage,
+                        animationSpec = walletCarouselAnimation(),
+                    )
+                }
+            }
+        }
+    }
+    val openOrSelectPage: (CreditCard, Int) -> Unit = { card, page ->
+        if (pagerState.currentPage == page) {
+            onOpen(card)
+        } else {
             scope.launch {
-                if (pagerState.currentPage != index) pagerState.animateScrollToPage(index)
+                pagerState.animateScrollToPage(
+                    page = page,
+                    animationSpec = walletCarouselAnimation(),
+                )
             }
         }
     }
@@ -289,31 +347,48 @@ fun StackedCardsWallet(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (cards.size == 1) {
-            CreditCardFace(
+            WalletCardFace(
                 card = selectedCard,
-                modifier = Modifier.fillMaxWidth().pressable { onOpen(selectedCard) },
+                onClick = { onOpen(selectedCard) },
+                modifier = Modifier.fillMaxWidth(),
             )
         } else {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val pageWidth = maxWidth * 0.81f
+                val pageWidth = minOf(WalletCardMaxWidth, maxWidth * 0.75f)
+                val horizontalPadding = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxWidth().mousePagerDrag(pagerState, cards.size, scope),
+                    modifier = Modifier.fillMaxWidth().mousePagerDrag(
+                        pagerState = pagerState,
+                        pageCount = cards.size * CardCarouselCycleCount,
+                        scope = scope,
+                    ),
                     pageSize = PageSize.Fixed(pageWidth),
-                    pageSpacing = 10.dp,
-                    snapPosition = EdgeCarouselSnapPosition,
+                    pageSpacing = 12.dp,
+                    contentPadding = PaddingValues(horizontal = horizontalPadding),
                 ) { page ->
-                    val card = cards.getOrNull(page) ?: return@HorizontalPager
-                    val isSelected = card.id == selectedId
-                    CreditCardFace(
+                    val card = cards[cardIndexAtPage(page, cards.size)]
+                    WalletCardFace(
                         card = card,
-                        warm = page % 2 == 1,
-                        modifier = Modifier.fillMaxWidth().pressable {
-                            if (isSelected) onOpen(card) else selectIndex(page)
+                        onClick = { openOrSelectPage(card, page) },
+                        modifier = Modifier.fillMaxWidth().graphicsLayer {
+                            val offset = (
+                                (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                            ).coerceIn(-1f, 1f)
+                            val distance = abs(offset)
+                            val scale = 1f - 0.11f * distance
+                            scaleX = scale
+                            scaleY = scale
+                            rotationY = -offset * 14f
+                            cameraDistance = 14f * density
+                            alpha = 1f - 0.24f * distance
                         },
                     )
                 }
             }
+        }
+        WalletCardDetails(card = selectedCard, modifier = Modifier.fillMaxWidth())
+        if (cards.size > 1) {
             CardWalletIndicators(
                 count = cards.size,
                 selectedIndex = selectedIndex,
@@ -330,20 +405,10 @@ fun StackedCardsWallet(
     }
 }
 
-private object EdgeCarouselSnapPosition : SnapPosition {
-    override fun position(
-        layoutSize: Int,
-        itemSize: Int,
-        beforeContentPadding: Int,
-        afterContentPadding: Int,
-        itemIndex: Int,
-        itemCount: Int,
-    ): Int = if (itemCount > 1 && itemIndex == itemCount - 1) {
-        layoutSize - beforeContentPadding - afterContentPadding - itemSize
-    } else {
-        0
-    }
-}
+private fun walletCarouselAnimation() = tween<Float>(
+    durationMillis = 350,
+    easing = FastOutSlowInEasing,
+)
 
 private fun Modifier.mousePagerDrag(
     pagerState: PagerState,
@@ -371,7 +436,12 @@ private fun Modifier.mousePagerDrag(
                         }
                         val target = (pagerState.currentPage + direction).coerceIn(0, pageCount - 1)
                         if (target != pagerState.currentPage) {
-                            scope.launch { pagerState.animateScrollToPage(target) }
+                            scope.launch {
+                                pagerState.animateScrollToPage(
+                                    page = target,
+                                    animationSpec = walletCarouselAnimation(),
+                                )
+                            }
                         }
                     }
                     break
@@ -414,11 +484,22 @@ private fun CardWalletIndicators(
         ) {
             repeat(count) { index ->
                 val active = index == selectedIndex
-                val dotWidth = if (active) {
+                val targetWidth = if (active) {
                     minOf(22.dp, (slotWidth - 4.dp).coerceAtLeast(1.dp))
                 } else {
                     minOf(6.dp, (slotWidth - 2.dp).coerceAtLeast(1.dp))
                 }
+                val targetHeight = if (active) 5.dp else 6.dp
+                val dotWidth by animateDpAsState(
+                    targetValue = targetWidth,
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    label = "cardIndicatorWidth",
+                )
+                val dotHeight by animateDpAsState(
+                    targetValue = targetHeight,
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    label = "cardIndicatorHeight",
+                )
                 Box(
                     Modifier.width(slotWidth).height(28.dp).clip(CircleShape)
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) })
@@ -428,7 +509,7 @@ private fun CardWalletIndicators(
                     Box(
                         Modifier
                             .width(dotWidth)
-                            .height(if (active) 5.dp else 6.dp)
+                            .height(dotHeight)
                             .clip(CircleShape)
                             .background(if (active) palette.accent else inactive),
                     )

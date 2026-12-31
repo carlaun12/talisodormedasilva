@@ -5,6 +5,7 @@ import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,6 +89,49 @@ class CardWalletPresentationTest {
         assertEquals(1, selectedCardIndex(listOf(third, second, first), 2))
         assertEquals(1, selectedCardIndex(listOf(first, third), 99, fallbackIndex = 50))
         assertEquals(0, selectedCardIndex(emptyList(), 2, fallbackIndex = 4))
+    }
+
+    @Test
+    fun mapsVirtualCarouselPagesAndUsesShortestCircularIndicatorPath() {
+        assertEquals(0, cardIndexAtPage(0, 3))
+        assertEquals(2, cardIndexAtPage(5, 3))
+        assertEquals(0, cardIndexAtPage(CardCarouselCycleCount * 3, 3))
+
+        val centeredIndex = 2
+        assertEquals(
+            CardCarouselCenterCycle * 3 + centeredIndex,
+            virtualPageForCardIndex(centeredIndex, 3),
+        )
+        assertEquals(
+            CardCarouselCenterCycle * 3,
+            virtualPageForCardIndex(3, 3),
+        )
+
+        val current = CardCarouselCenterCycle * 3
+        assertEquals(current + 1, nearestVirtualPageToCard(current, 1, 3))
+        assertEquals(current - 1, nearestVirtualPageToCard(current, 2, 3))
+        assertEquals(current, nearestVirtualPageToCard(current, 0, 3))
+
+        val twoCardsCurrent = CardCarouselCenterCycle * 2
+        assertEquals(twoCardsCurrent + 1, nearestVirtualPageToCard(twoCardsCurrent, 1, 2))
+        // Em empate com 2 cartões o helper avança: de 101 (cartão 1) para 102 (cartão 0). 99 seria ímpar, inválido.
+        assertEquals(
+            twoCardsCurrent + 2,
+            nearestVirtualPageToCard(twoCardsCurrent + 1, 0, 2),
+        )
+    }
+
+    @Test
+    fun recentersVirtualCarouselOnlyNearCycleEdges() {
+        val centerPage = CardCarouselCenterCycle * 3 + 1
+
+        assertNull(recenteredVirtualPage(centerPage, 3))
+        assertEquals(centerPage, recenteredVirtualPage(0 * 3 + 1, 3))
+        assertEquals(centerPage, recenteredVirtualPage(1 * 3 + 1, 3))
+        assertEquals(centerPage, recenteredVirtualPage(99 * 3 + 1, 3))
+        assertEquals(centerPage, recenteredVirtualPage(100 * 3 + 1, 3))
+        assertNull(recenteredVirtualPage(0, 1))
+        assertNull(recenteredVirtualPage(0, 0))
     }
 
     @Test

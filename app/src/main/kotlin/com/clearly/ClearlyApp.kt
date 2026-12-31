@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -48,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +82,7 @@ import com.clearly.ui.components.ChevronRight
 import com.clearly.ui.components.ClearlyIcon
 import com.clearly.ui.components.Destination
 import com.clearly.ui.components.FormTextField
+import com.clearly.ui.components.HorizontalEllipsisGlyph
 import com.clearly.ui.components.PausedRecurringPanel
 import com.clearly.ui.components.PauseGlyph
 import com.clearly.ui.components.PistacheDangerButton
@@ -167,6 +172,16 @@ fun ClearlyApp(
     val suggestedBanks = bankSuggestions(ready?.portfolio)
     val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
+    val detailLoan = if (route == DETAILS) {
+        runCatching {
+            val args = requireNotNull(backStack?.arguments)
+            val type = SourceType.valueOf(args.read { getString("type") })
+            val id = args.read { getLong("id") }
+            ready?.portfolio?.sources?.find { it.key == SourceKey(type, id) } as? Loan
+        }.getOrNull()
+    } else {
+        null
+    }
 
     LaunchedEffect(selected) {
         if (selected != Destination.RECURRING) pausedExpanded = false
@@ -191,6 +206,20 @@ fun ClearlyApp(
     fun showAdd(type: SourceType = SourceType.LOAN) {
         controller.dismissMessage()
         addType = type
+    }
+    val requestLoanRename: (Loan) -> Unit = { loan ->
+        controller.dismissMessage()
+        renameLoanId = loan.id
+    }
+    val requestBankChange: (FinancialSource) -> Unit = { source ->
+        if (!isCardManagementBlocked(source)) {
+            controller.dismissMessage()
+            bankKey = keyString(source)
+        }
+    }
+    val requestLoanDeletion: (Loan) -> Unit = { loan ->
+        controller.dismissMessage()
+        deleteLoanRequest = loan to (ready?.portfolio?.payments?.count { it.key == loan.key } ?: 0)
     }
     val utilization: (CreditCard) -> Double = { card -> controller.utilization(card.balance, card.limit) }
 
@@ -217,10 +246,24 @@ fun ClearlyApp(
                         title = when (route) {
                             TIMELINE -> "Calendário de pagamentos"
                             PAYOFF -> "Plano de quitação"
+                            DETAILS -> if (detailLoan != null) "Empréstimo" else "Detalhes"
                             else -> "Detalhes"
                         },
                         onBack = { nav.navigateUp() },
                         backIcon = backIcon,
+                        trailing = if (detailLoan != null) {
+                            val loan = detailLoan
+                            {
+                                LoanDetailActionsMenu(
+                                    enabled = !state.saving,
+                                    onRename = { requestLoanRename(loan) },
+                                    onChangeBank = { requestBankChange(loan) },
+                                    onDelete = { requestLoanDeletion(loan) },
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                 }
             },
@@ -364,21 +407,8 @@ fun ClearlyApp(
                                             controller.dismissMessage()
                                             editRecurringKey = keyString(source)
                                         },
-                                        onRenameLoan = {
-                                            controller.dismissMessage()
-                                            renameLoanId = source.id
-                                        },
-                                        onDeleteLoan = {
-                                            controller.dismissMessage()
-                                            (source as? Loan)?.let { loan ->
-                                                deleteLoanRequest = loan to data.portfolio.payments.count { it.key == loan.key }
-                                            }
-                                        },
                                         onEditBank = {
-                                            if (!isCardManagementBlocked(source)) {
-                                                controller.dismissMessage()
-                                                bankKey = keyString(source)
-                                            }
+                                            requestBankChange(source)
                                         },
                                         onRemovePayment = { payment ->
                                             controller.dismissMessage()
@@ -861,6 +891,7 @@ private fun SecondaryTopBar(
     title: String,
     onBack: () -> Unit,
     backIcon: @Composable () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = pistachePalette()
     Row(
@@ -888,6 +919,78 @@ private fun SecondaryTopBar(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun LoanDetailActionsMenu(
+    enabled: Boolean,
+    onRename: () -> Unit,
+    onChangeBank: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = pistachePalette()
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(palette.mintSoft)
+                .clickable(enabled = enabled, role = Role.Button) { expanded = true }
+                .semantics { contentDescription = "Ações do empréstimo" },
+            contentAlignment = Alignment.Center,
+        ) {
+            HorizontalEllipsisGlyph(
+                tint = if (enabled) palette.accent else palette.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "Renomear empréstimo",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.onSurface,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onRename()
+                },
+                enabled = enabled,
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "Alterar banco",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.onSurface,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onChangeBank()
+                },
+                enabled = enabled,
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "Excluir empréstimo",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.danger,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onDelete()
+                },
+                enabled = enabled,
+            )
+        }
     }
 }
 

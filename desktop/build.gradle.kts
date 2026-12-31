@@ -4,7 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.compose")
+    id("org.jetbrains.compose.hot-reload")
     id("com.google.devtools.ksp")
+}
+
+tasks.withType<org.jetbrains.compose.reload.gradle.ComposeHotRun>().configureEach {
+    mainClass.set("com.clearly.DesktopKt")
+    isAutoReloadEnabled.set(true)
 }
 
 kotlin {
@@ -25,7 +31,11 @@ kotlin {
         )
     }
     sourceSets["main"].resources.srcDir("../app/src/main/res")
-    sourceSets["main"].resources.include("drawable/*.xml", "font/*.ttf")
+    sourceSets["main"].resources.include(
+        "drawable/*.xml",
+        "drawable-nodpi/card_santander.png",
+        "font/*.ttf",
+    )
 }
 
 java {

@@ -9,6 +9,9 @@ import com.clearly.R
 @Composable
 internal fun rememberIconPainter(icon: ClearlyIcon): Painter = painterResource(icon.drawableRes())
 
+@Composable
+internal fun rememberSantanderPainter(): Painter = painterResource(R.drawable.card_santander)
+
 @DrawableRes
 private fun ClearlyIcon.drawableRes(): Int = when (this) {
     ClearlyIcon.ACCOUNT_BALANCE -> R.drawable.symbol_account_balance

@@ -230,6 +230,57 @@ internal fun selectedCardIndex(
     return fallbackIndex.coerceIn(0, cards.lastIndex)
 }
 
+internal const val CardCarouselCycleCount = 101
+internal const val CardCarouselCenterCycle = CardCarouselCycleCount / 2
+internal const val CardCarouselEdgeMarginCycles = 2
+
+internal fun cardIndexAtPage(page: Int, cardCount: Int): Int {
+    if (cardCount <= 0) return 0
+    val remainder = page % cardCount
+    return if (remainder < 0) remainder + cardCount else remainder
+}
+
+internal fun virtualPageForCardIndex(
+    cardIndex: Int,
+    cardCount: Int,
+    cycle: Int = CardCarouselCenterCycle,
+): Int {
+    if (cardCount <= 0) return 0
+    return cycle * cardCount + cardIndexAtPage(cardIndex, cardCount)
+}
+
+internal fun nearestVirtualPageToCard(
+    currentPage: Int,
+    targetCardIndex: Int,
+    cardCount: Int,
+): Int {
+    if (cardCount <= 0) return currentPage
+    val currentIndex = cardIndexAtPage(currentPage, cardCount)
+    val targetIndex = cardIndexAtPage(targetCardIndex, cardCount)
+    val forwardDistance = cardIndexAtPage(targetIndex - currentIndex, cardCount)
+    val delta = if (forwardDistance <= cardCount / 2) {
+        forwardDistance
+    } else {
+        forwardDistance - cardCount
+    }
+    return currentPage + delta
+}
+
+internal fun recenteredVirtualPage(
+    page: Int,
+    cardCount: Int,
+    cycleCount: Int = CardCarouselCycleCount,
+    edgeMarginCycles: Int = CardCarouselEdgeMarginCycles,
+): Int? {
+    if (cardCount <= 1 || cycleCount < 3 || edgeMarginCycles <= 0) return null
+    if (edgeMarginCycles * 2 >= cycleCount) return null
+    val cardIndex = cardIndexAtPage(page, cardCount)
+    val cycle = (page - cardIndex) / cardCount
+    if (cycle in edgeMarginCycles until cycleCount - edgeMarginCycles) return null
+    val centeredPage = (cycleCount / 2) * cardCount + cardIndex
+    return centeredPage.takeIf { it != page }
+}
+
 internal data class CardLimitSummary(
     val used: Long,
     val limit: Long,

@@ -1,11 +1,26 @@
 package com.clearly.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -25,18 +40,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clearly.domain.ComputePayoffDate
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
 import com.clearly.domain.Loan
+import com.clearly.domain.LoanTotalComposition
 import com.clearly.domain.MaxNameLength
 import com.clearly.domain.Payment
 import com.clearly.domain.RecurringAmountMode
@@ -44,6 +66,7 @@ import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceType
 import com.clearly.domain.canRecordPayment
 import com.clearly.domain.estimateAmount
+import com.clearly.domain.loanTotalComposition
 import com.clearly.domain.normalizeBank
 import com.clearly.domain.normalizedName
 import com.clearly.domain.onDay
@@ -53,6 +76,8 @@ import com.clearly.domain.validateName
 import com.clearly.ui.PortfolioContent
 import com.clearly.ui.isCardManagementBlocked
 import com.clearly.ui.components.BankInput
+import com.clearly.ui.components.BrazilianLocale
+import com.clearly.ui.components.CheckGlyph
 import com.clearly.ui.components.ClearlyIcon
 import com.clearly.ui.components.CreditCardTile
 import com.clearly.ui.components.FittedAmountText
@@ -77,11 +102,14 @@ import com.clearly.ui.components.compactMoney
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.hasInstallmentPlan
+import com.clearly.ui.components.loanProgressCaption
 import com.clearly.ui.components.methodLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.percent
 import com.clearly.ui.components.pistachePalette
 import com.clearly.ui.components.sourceIcon
+import com.clearly.ui.theme.ClearlyColors
+import com.clearly.ui.theme.ClearlySpacing
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.roundToLong
@@ -98,21 +126,30 @@ fun DetailScreen(
     onToggle: (Boolean) -> Unit,
     onEditAmount: () -> Unit,
     onEditRecurring: () -> Unit,
-    onRenameLoan: () -> Unit,
-    onDeleteLoan: () -> Unit,
     onEditBank: () -> Unit,
     onRemovePayment: (Payment) -> Unit,
     onEditInvoices: () -> Unit = {},
 ) {
+    if (source is Loan) {
+        LoanDetailScreen(
+            loan = source,
+            data = data,
+            payoff = payoff,
+            saving = saving,
+            onPay = onPay,
+            onMute = onMute,
+        )
+        return
+    }
     val palette = pistachePalette()
     val haptics = LocalHapticFeedback.current
     val recurring = source as? RecurringExpense
     val variable = recurring?.amountMode?.let { it != RecurringAmountMode.FIXED } == true
     val bank = sourceBank(source)
-    val hasManagementActions = recurring != null || source is Loan || source is CreditCard
+    val hasManagementActions = recurring != null || source is CreditCard
     PistacheHost {
         ScreenColumn(bottomPadding = 32.dp) {
-            SectionTitle(if (source is Loan) source.displayName else source.name)
+            SectionTitle(source.name)
             SourceSummaryPanel(source, data, variable)
             if (source is CreditCard) {
                 CardInvoiceSummary(source)
@@ -155,14 +192,6 @@ fun DetailScreen(
                             enabled = !saving,
                         )
                     }
-                    if (source is Loan) {
-                        PistacheSecondaryButton(
-                            text = "Renomear empréstimo",
-                            onClick = onRenameLoan,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !saving,
-                        )
-                    }
                     if (source is CreditCard) {
                         PistacheSecondaryButton(
                             text = "Editar faturas",
@@ -171,7 +200,7 @@ fun DetailScreen(
                             enabled = !saving,
                         )
                     }
-                    if (source is Loan || source is CreditCard) {
+                    if (source is CreditCard) {
                         PistacheSecondaryButton(
                             text = bankActionLabel(bank),
                             onClick = onEditBank,
@@ -180,14 +209,6 @@ fun DetailScreen(
                         )
                     }
                 }
-            }
-            if (source is Loan) {
-                PistacheDangerButton(
-                    text = "Excluir empréstimo",
-                    onClick = onDeleteLoan,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !saving,
-                )
             }
             Surface(
                 shape = PistachePanelShape,
@@ -215,19 +236,8 @@ fun DetailScreen(
                     }
                 }
             }
-            when (source) {
-                is Loan -> if (!source.hasInstallmentPlan) {
-                    PayoffPanel(
-                        id = source.key.id,
-                        balance = source.remaining,
-                        apr = source.apr,
-                        monthlyPayment = source.monthlyPayment,
-                        firstPayment = maxOf(data.today, source.dueDate),
-                        payoff = payoff,
-                    )
-                }
-                is CreditCard -> LimitUsagePanel(utilization(source))
-                is RecurringExpense -> Unit
+            if (source is CreditCard) {
+                LimitUsagePanel(utilization(source))
             }
             PaymentHistory(
                 payments = data.portfolio.payments.filter { it.key == source.key },
@@ -235,6 +245,487 @@ fun DetailScreen(
                 saving = saving,
                 onRemove = onRemovePayment.takeIf { recurring != null },
             )
+        }
+    }
+}
+
+private val LoanDetailMint = Color(0xFF8DE6C4)
+private val LoanDetailOrange = Color(0xFFFFC9A6)
+private val LoanDetailInk = Color(0xFF10231B)
+private val LoanDetailCream = Color(0xFFFFF0DA)
+private val LoanDetailCalendar = Color(0xFF071E16)
+private val LoanDetailGradient = listOf(
+    Color(0xFF0A261C),
+    Color(0xFF12382A),
+    Color(0xFF1B4B37),
+)
+
+@Composable
+private fun LoanDetailScreen(
+    loan: Loan,
+    data: PortfolioContent.Ready,
+    payoff: ComputePayoffDate,
+    saving: Boolean,
+    onPay: () -> Unit,
+    onMute: (Boolean) -> Unit,
+) {
+    val payments = remember(data.portfolio.payments, loan.key) {
+        data.portfolio.payments.filter { it.key == loan.key }
+    }
+    val composition = remember(loan.principal, loan.monthlyPayment, loan.totalInstallments) {
+        loanTotalComposition(loan)
+    }
+    PistacheHost {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            start = ClearlySpacing.screen,
+                            end = ClearlySpacing.screen,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    LoanDetailHeader(loan)
+                    LoanSummaryCard(loan)
+                    if (composition != null) {
+                        LoanCompositionSection(composition)
+                    }
+                    LoanReminderPanel(
+                        checked = !loan.muted,
+                        enabled = !saving,
+                        onCheckedChange = { onMute(!it) },
+                    )
+                    if (!loan.hasInstallmentPlan) {
+                        PayoffPanel(
+                            id = loan.key.id,
+                            balance = loan.remaining,
+                            apr = loan.apr,
+                            monthlyPayment = loan.monthlyPayment,
+                            firstPayment = maxOf(data.today, loan.dueDate),
+                            payoff = payoff,
+                        )
+                    }
+                    PaymentHistory(
+                        payments = payments,
+                        cards = data.portfolio.cards,
+                        saving = saving,
+                        onRemove = null,
+                        compactEmpty = true,
+                    )
+                }
+            }
+            if (loan.canRecordPayment) {
+                LoanPayFooter(saving = saving, onPay = onPay)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoanDetailHeader(loan: Loan) {
+    val palette = pistachePalette()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = loan.displayName,
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+            ),
+            color = palette.onSurface,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Symbol(ClearlyIcon.ACCOUNT_BALANCE, null, tint = palette.accent, size = 16.dp)
+            Text(
+                text = bankLabel(loan.bank),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoanSummaryCard(loan: Loan) {
+    val fontScale = LocalDensity.current.fontScale
+    val cardShape = RoundedCornerShape(26.dp)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clip(cardShape).background(Brush.linearGradient(LoanDetailGradient)),
+    ) {
+        val compact = maxWidth < 340.dp || fontScale > 1.25f
+        val contentPadding = if (compact) 12.dp else 16.dp
+        val rowSpacing = if (compact) 10.dp else 14.dp
+        val calendarWidth = if (compact) 64.dp else 78.dp
+        val dayFontSize = if (compact) 26.sp else 32.sp
+        val calendarShape = RoundedCornerShape(if (compact) 16.dp else 18.dp)
+        val dividerHeight = if (compact) 74.dp else 94.dp
+        Column(
+            Modifier.fillMaxWidth().padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+        ) {
+            if (loan.remaining <= 0) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(if (compact) 16.dp else 18.dp))
+                        .background(LoanDetailCalendar)
+                        .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 12.dp else 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rowSpacing),
+                ) {
+                    Box(
+                        Modifier.size(if (compact) 40.dp else 46.dp)
+                            .clip(CircleShape)
+                            .background(LoanDetailMint),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CheckGlyph(
+                            tint = LoanDetailCalendar,
+                            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                        )
+                    }
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Empréstimo quitado",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = LoanDetailCream,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val total = loan.totalInstallments
+                        if (total != null && total > 1) {
+                            Text(
+                                text = loanProgressCaption(loan),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = LoanDetailMint,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(rowSpacing),
+                ) {
+                    Column(
+                        Modifier.width(calendarWidth)
+                            .clip(calendarShape)
+                            .background(LoanDetailCalendar)
+                            .padding(vertical = if (compact) 8.dp else 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Symbol(
+                            ClearlyIcon.CALENDAR_MONTH,
+                            null,
+                            tint = LoanDetailMint,
+                            size = if (compact) 18.dp else 20.dp,
+                        )
+                        Text(
+                            text = loan.dueDate.dayOfMonth.toString(),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = dayFontSize,
+                                lineHeight = dayFontSize * 1.05f,
+                                fontWeight = FontWeight.ExtraBold,
+                            ),
+                            color = LoanDetailCream,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = shortMonthUpper(loan.dueDate),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                            ),
+                            color = LoanDetailMint,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Box(
+                        Modifier.width(1.dp).height(dividerHeight)
+                            .background(LoanDetailCream.copy(alpha = 0.20f)),
+                    )
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+                    ) {
+                        Text(
+                            text = loanInstallmentLabel(loan),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = LoanDetailCream.copy(alpha = 0.82f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        FittedAmountText(
+                            amount = loan.amountDue,
+                            color = LoanDetailCream,
+                            maxFontSizeSp = if (compact) 24f else 30f,
+                            minFontSizeSp = if (compact) 13f else 15f,
+                        )
+                        Text(
+                            text = "Vencimento: ${loan.dueDate.fullLabel()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LoanDetailCream.copy(alpha = 0.78f),
+                            maxLines = 2,
+                        )
+                    }
+                }
+                loanCardStatusText(loan)?.let { status ->
+                    HorizontalDivider(color = LoanDetailCream.copy(alpha = 0.16f))
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = LoanDetailMint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun loanInstallmentLabel(loan: Loan): String {
+    val total = loan.totalInstallments
+    if (total == null || total <= 0) return "Próxima parcela"
+    if (total == 1) return "Parcela única"
+    val paid = (loan.paidInstallments ?: 0).coerceIn(0, total)
+    val current = if (loan.remaining <= 0) total else (paid + 1).coerceIn(1, total)
+    return "Parcela $current de $total"
+}
+
+private fun loanCardStatusText(loan: Loan): String? {
+    val total = loan.totalInstallments
+    return when {
+        total != null && total > 1 -> "Restante ${money(loan.remaining)} · ${loanProgressCaption(loan)}"
+        total == null -> buildString {
+            append("Saldo devedor ${money(loan.remaining)} · ${aprLabel(loan.apr)} a.a.")
+            if (loan.autopay) append(" · Débito automático")
+        }
+        else -> null
+    }
+}
+
+private fun shortMonthUpper(date: LocalDate): String =
+    date.month.getDisplayName(java.time.format.TextStyle.SHORT, BrazilianLocale)
+        .trimEnd('.')
+        .uppercase(BrazilianLocale)
+
+@Composable
+private fun LoanCompositionSection(composition: LoanTotalComposition) {
+    val palette = pistachePalette()
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SectionTitle("Composição do total")
+        LoanCompositionBar(composition)
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LoanCompositionRow(
+                color = LoanDetailMint,
+                label = "Valor recebido",
+                value = composition.received,
+            )
+            HorizontalDivider(color = palette.outlineVariant)
+            LoanCompositionRow(
+                color = LoanDetailOrange,
+                label = "Encargos",
+                value = composition.charges,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoanCompositionBar(composition: LoanTotalComposition) {
+    val total = composition.received.toDouble() + composition.charges.toDouble()
+    val receivedFraction = if (total > 0.0) composition.received.toDouble() / total else 1.0
+    val chargesFraction = if (total > 0.0) composition.charges.toDouble() / total else 0.0
+    Row(
+        Modifier.fillMaxWidth().height(28.dp)
+            .clip(RoundedCornerShape(50))
+            .background(LoanDetailMint),
+    ) {
+        if (composition.charges > 0 && chargesFraction > 0.0) {
+            LoanCompositionBarSegment(
+                label = "${composition.receivedPercent}%",
+                color = LoanDetailMint,
+                modifier = Modifier.weight(receivedFraction.toFloat().coerceAtLeast(0.0001f))
+                    .fillMaxHeight(),
+            )
+            LoanCompositionBarSegment(
+                label = "${composition.chargesPercent}%",
+                color = LoanDetailOrange,
+                modifier = Modifier.weight(chargesFraction.toFloat()).fillMaxHeight(),
+            )
+        } else {
+            LoanCompositionBarSegment(
+                label = "${composition.receivedPercent}%",
+                color = LoanDetailMint,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoanCompositionBarSegment(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(
+        fontSize = 12.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = LoanDetailInk,
+    )
+    BoxWithConstraints(modifier.background(color), contentAlignment = Alignment.Center) {
+        val requiredWidth = remember(label, labelStyle, density) {
+            with(density) {
+                textMeasurer.measure(
+                    text = label,
+                    style = labelStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width.toDp()
+            } + 8.dp
+        }
+        if (maxWidth >= requiredWidth) {
+            Text(
+                text = label,
+                style = labelStyle,
+                color = LoanDetailInk,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoanCompositionRow(color: Color, label: String, value: Long) {
+    val palette = pistachePalette()
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color),
+        )
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.onSurface,
+        )
+        Text(
+            text = money(value).breakableCurrency(),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = palette.onSurface,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+        )
+    }
+}
+
+@Composable
+private fun LoanReminderPanel(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = pistachePalette()
+    Surface(
+        shape = PistachePanelShape,
+        color = palette.mintSoft,
+        contentColor = palette.onSurface,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            DetailSwitch(
+                icon = ClearlyIcon.NOTIFICATIONS,
+                label = "Lembretes de pagamento",
+                checked = checked,
+                enabled = enabled,
+                onChange = onCheckedChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoanPayFooter(
+    saving: Boolean,
+    onPay: () -> Unit,
+) {
+    val palette = pistachePalette()
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier.fillMaxWidth().background(palette.background)
+            .padding(horizontal = ClearlySpacing.screen, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onPay()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                enabled = !saving,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ClearlyColors.Pistachio,
+                    contentColor = ClearlyColors.PistachioInk,
+                    disabledContainerColor = palette.outlineVariant,
+                    disabledContentColor = palette.onSurfaceVariant,
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CheckGlyph(
+                        tint = if (saving) palette.onSurfaceVariant else ClearlyColors.PistachioInk,
+                    )
+                    Text(
+                        text = "Marcar como pago",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                }
+            }
         }
     }
 }
@@ -256,24 +747,13 @@ private fun SourceSummaryPanel(
         else -> "Quitado"
     }
     val description = when (source) {
-        is Loan -> if (source.hasInstallmentPlan) {
-            val paid = source.paidInstallments ?: 0
-            val total = source.totalInstallments ?: 0
-            buildString {
-                append("Recebido ${money(source.principal)} · Parcela ${money(source.monthlyPayment)}")
-                append("\n$paid de $total parcelas pagas · Restante ${money(source.remaining)}")
-                source.firstDueDate?.let { append("\nPrimeiro vencimento em ${it.fullLabel()}") }
-            }
-        } else {
-            "Restam ${money(source.remaining)} · ${aprLabel(source.apr)} a.a." +
-                if (source.autopay) " · Débito automático" else ""
-        }
         is CreditCard -> if (source.closingDay != null || source.invoices.isNotEmpty()) {
             "Total das faturas: ${money(source.balance)}"
         } else {
             "Saldo de ${money(source.balance)}"
         }
         is RecurringExpense -> "${source.category} · ${source.frequency.label}"
+        else -> ""
     }
     Surface(
         shape = PistachePanelShape,
@@ -291,9 +771,9 @@ private fun SourceSummaryPanel(
             ) {
                 PistacheIconCircle(
                     icon = when (source) {
-                        is Loan -> ClearlyIcon.HAND_COIN
                         is CreditCard -> ClearlyIcon.CREDIT_CARD
                         is RecurringExpense -> sourceIcon(SourceType.RECURRING, source.name)
+                        else -> ClearlyIcon.HAND_COIN
                     },
                     size = 48.dp,
                     containerColor = palette.mintDeep,
@@ -337,7 +817,7 @@ private fun SourceSummaryPanel(
                 color = palette.onSurface.copy(alpha = 0.82f),
             )
             val bank = sourceBank(source)
-            if (source is Loan || source is CreditCard) {
+            if (source is CreditCard) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -797,15 +1277,20 @@ private fun PaymentHistory(
     cards: List<CreditCard>,
     saving: Boolean,
     onRemove: ((Payment) -> Unit)?,
+    compactEmpty: Boolean = false,
 ) {
     val palette = pistachePalette()
     SectionTitle("Histórico de pagamentos")
     if (payments.isEmpty()) {
-        ContentMessage(
-            title = "Nenhum pagamento registrado",
-            description = "Os pagamentos registrados aparecem aqui.",
-            icon = ClearlyIcon.CALENDAR_MONTH,
-        )
+        if (compactEmpty) {
+            CompactEmptyPaymentHistory()
+        } else {
+            ContentMessage(
+                title = "Nenhum pagamento registrado",
+                description = "Os pagamentos registrados aparecem aqui.",
+                icon = ClearlyIcon.CALENDAR_MONTH,
+            )
+        }
     } else {
         Surface(
             shape = PistachePanelShape,
@@ -823,6 +1308,33 @@ private fun PaymentHistory(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactEmptyPaymentHistory() {
+    val palette = pistachePalette()
+    Surface(
+        shape = PistachePanelShape,
+        color = palette.mintSoft,
+        contentColor = palette.onSurface,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PistacheIconCircle(
+                icon = ClearlyIcon.CALENDAR_MONTH,
+                size = 40.dp,
+                containerColor = palette.mintPanel,
+            )
+            Text(
+                text = "Nenhum pagamento registrado",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.onSurface,
+            )
         }
     }
 }
