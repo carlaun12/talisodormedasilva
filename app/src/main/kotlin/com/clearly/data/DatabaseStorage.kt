@@ -198,12 +198,17 @@ private data class DatabaseRecords(
     val cards: List<CardEntity>,
     val recurring: List<RecurringEntity>,
     val payments: List<PaymentEntity>,
+    val entries: List<LedgerEntryEntity>,
+    val accounts: List<LedgerAccountEntity>,
     val setup: List<SetupEntity>,
 )
 
 private suspend fun readRecords(database: ClearlyDatabase): DatabaseRecords = database.withTransaction {
     val dao = database.financeDao()
-    DatabaseRecords(dao.loans(), dao.cards(), dao.recurring(), dao.payments(), dao.setup())
+    DatabaseRecords(
+        dao.loans(), dao.cards(), dao.recurring(), dao.payments(),
+        dao.ledgerEntries(), dao.accounts(), dao.setup(),
+    )
 }
 
 private suspend fun writeRecords(database: ClearlyDatabase, records: DatabaseRecords, replace: Boolean = false) {
@@ -214,12 +219,16 @@ private suspend fun writeRecords(database: ClearlyDatabase, records: DatabaseRec
             dao.deleteRecurring()
             dao.deleteCards()
             dao.deleteLoans()
+            dao.deleteLedgerEntries()
+            dao.deleteAccounts()
             dao.deleteSetup()
         }
         dao.insertLoans(records.loans)
         dao.insertCards(records.cards)
         dao.insertRecurring(records.recurring)
         dao.insertPayments(records.payments)
+        dao.insertLedgerEntries(records.entries)
+        dao.insertAccounts(records.accounts)
         dao.insertSetup(records.setup)
     }
 }

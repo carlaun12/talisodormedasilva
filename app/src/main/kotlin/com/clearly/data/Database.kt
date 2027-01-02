@@ -14,6 +14,10 @@ import androidx.room.PrimaryKey
 import com.clearly.domain.CardInvoice
 import com.clearly.domain.CreditCard
 import com.clearly.domain.Frequency
+import com.clearly.domain.LedgerAccount
+import com.clearly.domain.LedgerEntry
+import com.clearly.domain.LedgerKind
+import com.clearly.domain.LedgerMethod
 import com.clearly.domain.Loan
 import com.clearly.domain.Payment
 import com.clearly.domain.PaymentMethod
@@ -101,6 +105,43 @@ data class PaymentEntity(
     fun toModel() = Payment(id, sourceType, sourceId, amount, date, dueDate, principalPaid, method, cardId)
 }
 
+@Entity(tableName = "ledger_entries")
+data class LedgerEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val description: String,
+    val amount: Long,
+    val date: LocalDate,
+    val kind: LedgerKind,
+    val category: String,
+    val method: LedgerMethod,
+    val cardId: Long? = null,
+    val installments: Int = 1,
+    val note: String = "",
+    val firstInvoiceMonth: YearMonth? = null,
+    val account: String = "",
+    val destination: String? = null,
+    val settled: Boolean = true,
+) {
+    constructor(entry: LedgerEntry, firstInvoiceMonth: YearMonth? = null) : this(
+        entry.id, entry.description, entry.amount, entry.date, entry.kind, entry.category,
+        entry.method, entry.cardId, entry.installments, entry.note, firstInvoiceMonth,
+        entry.account, entry.destination, entry.settled,
+    )
+    fun toModel() = LedgerEntry(
+        id, description, amount, date, kind, category, method, cardId, installments, note,
+        account, destination, settled,
+    )
+}
+
+@Entity(tableName = "ledger_accounts")
+data class LedgerAccountEntity(
+    @PrimaryKey val name: String,
+    val openingBalance: Long,
+) {
+    constructor(account: LedgerAccount) : this(account.name, account.openingBalance)
+    fun toModel() = LedgerAccount(name, openingBalance)
+}
+
 @Entity(tableName = "setup")
 data class SetupEntity(@PrimaryKey val id: Int = 1)
 
@@ -110,6 +151,8 @@ interface FinanceDao {
     @Query("SELECT * FROM cards ORDER BY dueDate, id") suspend fun cards(): List<CardEntity>
     @Query("SELECT * FROM recurring ORDER BY nextDueDate, id") suspend fun recurring(): List<RecurringEntity>
     @Query("SELECT * FROM payments ORDER BY date DESC, id DESC") suspend fun payments(): List<PaymentEntity>
+    @Query("SELECT * FROM ledger_entries ORDER BY date DESC, id DESC") suspend fun ledgerEntries(): List<LedgerEntryEntity>
+    @Query("SELECT * FROM ledger_accounts ORDER BY name") suspend fun accounts(): List<LedgerAccountEntity>
     @Query("SELECT * FROM setup") suspend fun setup(): List<SetupEntity>
 
     @Query("SELECT * FROM loans WHERE id = :id") suspend fun loan(id: Long): LoanEntity?
@@ -131,25 +174,36 @@ interface FinanceDao {
     suspend fun payment(id: Long): PaymentEntity?
     @Query("DELETE FROM payments WHERE id = :id")
     suspend fun deletePayment(id: Long)
+    @Query("SELECT * FROM ledger_entries WHERE id = :id")
+    suspend fun ledgerEntry(id: Long): LedgerEntryEntity?
+    @Query("DELETE FROM ledger_entries WHERE id = :id")
+    suspend fun deleteLedgerEntry(id: Long): Int
 
     @Insert suspend fun insert(loan: LoanEntity)
     @Insert suspend fun insert(card: CardEntity)
     @Insert suspend fun insert(expense: RecurringEntity)
     @Insert suspend fun insert(payment: PaymentEntity)
+    @Insert suspend fun insertLedgerEntry(entry: LedgerEntryEntity): Long
+    @Insert suspend fun insertAccount(account: LedgerAccountEntity)
     @Insert suspend fun insert(setup: SetupEntity)
     @Insert suspend fun insertLoans(loans: List<LoanEntity>)
     @Insert suspend fun insertCards(cards: List<CardEntity>)
     @Insert suspend fun insertRecurring(recurring: List<RecurringEntity>)
     @Insert suspend fun insertPayments(payments: List<PaymentEntity>)
+    @Insert suspend fun insertLedgerEntries(entries: List<LedgerEntryEntity>)
+    @Insert suspend fun insertAccounts(accounts: List<LedgerAccountEntity>)
     @Insert suspend fun insertSetup(setup: List<SetupEntity>)
     @Query("DELETE FROM loans") suspend fun deleteLoans()
     @Query("DELETE FROM cards") suspend fun deleteCards()
     @Query("DELETE FROM recurring") suspend fun deleteRecurring()
     @Query("DELETE FROM payments") suspend fun deletePayments()
+    @Query("DELETE FROM ledger_entries") suspend fun deleteLedgerEntries()
+    @Query("DELETE FROM ledger_accounts") suspend fun deleteAccounts()
     @Query("DELETE FROM setup") suspend fun deleteSetup()
     @Update suspend fun update(loan: LoanEntity)
     @Update suspend fun update(card: CardEntity)
     @Update suspend fun update(expense: RecurringEntity)
+    @Update suspend fun updateLedgerEntry(entry: LedgerEntryEntity)
 
     @Query("SELECT EXISTS(SELECT 1 FROM setup WHERE id = 1)")
     suspend fun isSeeded(): Boolean
@@ -158,10 +212,15 @@ interface FinanceDao {
 class DateConverter {
     @TypeConverter fun encode(date: LocalDate?): Long? = date?.toEpochDay()
     @TypeConverter fun decode(day: Long?): LocalDate? = day?.let(LocalDate::ofEpochDay)
+    @TypeConverter fun encodeMonth(month: YearMonth?): String? = month?.toString()
+    @TypeConverter fun decodeMonth(value: String?): YearMonth? = value?.let(YearMonth::parse)
 }
 
 @Database(
-    entities = [LoanEntity::class, CardEntity::class, RecurringEntity::class, PaymentEntity::class, SetupEntity::class],
+    entities = [
+        LoanEntity::class, CardEntity::class, RecurringEntity::class, PaymentEntity::class,
+        LedgerEntryEntity::class, LedgerAccountEntity::class, SetupEntity::class,
+    ],
     version = ClearlySchemaVersion,
     exportSchema = true,
 )
@@ -170,4 +229,4 @@ abstract class ClearlyDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
 }
 
-internal const val ClearlySchemaVersion = 6
+internal const val ClearlySchemaVersion = 7

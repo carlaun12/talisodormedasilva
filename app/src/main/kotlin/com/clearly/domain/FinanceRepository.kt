@@ -26,6 +26,9 @@ interface FinanceRepository {
     suspend fun confirmRecurringAmount(id: Long, expectedDueDate: LocalDate, amount: Long)
     suspend fun setRecurringActive(id: Long, active: Boolean)
     suspend fun setMuted(key: SourceKey, muted: Boolean)
+    suspend fun addAccount(account: LedgerAccount)
+    suspend fun saveEntry(original: LedgerEntry?, entry: LedgerEntry)
+    suspend fun deleteEntry(entry: LedgerEntry)
 }
 
 class MarkPaid @Inject constructor(private val repository: FinanceRepository) {

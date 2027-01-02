@@ -67,6 +67,8 @@ import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.clearly.domain.CreditCard
 import com.clearly.domain.FinancialSource
+import com.clearly.domain.LedgerAccount
+import com.clearly.domain.LedgerEntry
 import com.clearly.domain.Loan
 import com.clearly.domain.RecurringExpense
 import com.clearly.domain.SourceKey
@@ -93,17 +95,21 @@ import com.clearly.ui.components.PistachePanelShape
 import com.clearly.ui.components.PistachePrimaryButton
 import com.clearly.ui.components.PistacheTextButton
 import com.clearly.ui.components.Symbol
+import com.clearly.ui.components.TRANSACTIONS_ROUTE
 import com.clearly.ui.components.bankSuggestions
 import com.clearly.ui.components.durationLabel
 import com.clearly.ui.components.fullLabel
 import com.clearly.ui.components.money
 import com.clearly.ui.components.parseBrlCents
 import com.clearly.ui.components.pistachePalette
+import com.clearly.ui.screens.AddAccountDialog
 import com.clearly.ui.screens.AddItemSheet
 import com.clearly.ui.screens.BankDialog
 import com.clearly.ui.screens.CardInvoiceDialog
 import com.clearly.ui.screens.CardsUnavailableNotice
 import com.clearly.ui.screens.CategoryScreen
+import com.clearly.ui.screens.LedgerEntryDialog
+import com.clearly.ui.screens.TransactionsScreen
 import com.clearly.ui.screens.ContentMessage
 import com.clearly.ui.screens.DetailScreen
 import com.clearly.ui.screens.LoadingScreen
@@ -138,6 +144,8 @@ fun ClearlyApp(
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: Destination.HOME.route
     val selected = Destination.entries.find { it.route == route }
+    val isTransactions = route == TRANSACTIONS_ROUTE
+    val isMainDestination = selected != null || isTransactions
     val snackbar = remember { SnackbarHostState() }
     var addType by rememberSaveable { mutableStateOf<SourceType?>(null) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
@@ -152,6 +160,11 @@ fun ClearlyApp(
     var invoiceCardId by rememberSaveable { mutableStateOf<Long?>(null) }
     var paymentToRemoveId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pausedExpanded by rememberSaveable { mutableStateOf(false) }
+    var addAccountDialog by rememberSaveable { mutableStateOf(false) }
+    var ledgerDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var ledgerEditingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var transactionsAccount by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val ready = state.content as? PortfolioContent.Ready
     val showLoansFooter = selected == Destination.LOANS &&
         ready?.portfolio?.loans?.isNotEmpty() == true
@@ -171,6 +184,12 @@ fun ClearlyApp(
     }
     val suggestedBanks = bankSuggestions(ready?.portfolio)
     val paymentToRemove = ready?.portfolio?.payments?.find { it.id == paymentToRemoveId }
+    val ledgerEditingEntry = ledgerEditingId?.let { id ->
+        ready?.portfolio?.entries?.find { it.id == id }
+    }
+    val entryToDelete = deleteEntryId?.let { id ->
+        ready?.portfolio?.entries?.find { it.id == id }
+    }
     val formType = if (recurringToEdit == null) addType else SourceType.RECURRING
     val detailLoan = if (route == DETAILS) {
         runCatching {
@@ -187,13 +206,25 @@ fun ClearlyApp(
         if (selected != Destination.RECURRING) pausedExpanded = false
     }
 
+    LaunchedEffect(ready, ledgerEditingId, deleteEntryId) {
+        if (ready == null) return@LaunchedEffect
+        if (ledgerEditingId != null && ledgerEditingEntry == null) {
+            ledgerDialogVisible = false
+            ledgerEditingId = null
+        }
+        if (deleteEntryId != null && entryToDelete == null) {
+            deleteEntryId = null
+        }
+    }
+
     LaunchedEffect(
         state.actionMessage, formType, renameLoanId, deleteLoanRequest, bankKey, invoiceCardId,
-        paymentToRemove, databaseDialog,
+        paymentToRemove, databaseDialog, addAccountDialog, ledgerDialogVisible, deleteEntryId,
     ) {
         val message = state.actionMessage ?: return@LaunchedEffect
         if (formType == null && renameLoanId == null && deleteLoanRequest == null && bankKey == null &&
-            invoiceCardId == null && paymentToRemove == null && !databaseDialog) {
+            invoiceCardId == null && paymentToRemove == null && !databaseDialog &&
+            !addAccountDialog && !ledgerDialogVisible && deleteEntryId == null) {
             snackbar.showSnackbar(message)
             controller.dismissMessage()
         }
@@ -227,13 +258,18 @@ fun ClearlyApp(
         val palette = pistachePalette()
         Scaffold(
             topBar = {
-                if (selected != null) {
+                if (isMainDestination) {
                     PistacheTopBar(
-                        title = when (selected) {
-                            Destination.HOME -> "Clearly"
-                            Destination.LOANS -> "Empréstimos"
-                            Destination.CARDS -> "Cartões"
-                            Destination.RECURRING -> "Recorrentes"
+                        title = if (isTransactions) {
+                            "Transações"
+                        } else {
+                            when (selected) {
+                                Destination.HOME -> "Clearly"
+                                Destination.LOANS -> "Empréstimos"
+                                Destination.CARDS -> "Cartões"
+                                Destination.RECURRING -> "Recorrentes"
+                                null -> "Clearly"
+                            }
                         },
                         onCalendar = { nav.navigate(TIMELINE) { launchSingleTop = true } },
                         onSettings = {
@@ -268,7 +304,7 @@ fun ClearlyApp(
                 }
             },
             bottomBar = {
-                if (selected != null) {
+                if (isMainDestination) {
                     Column {
                         if (showLoansFooter) {
                             LoansActionFooter(
@@ -297,21 +333,41 @@ fun ClearlyApp(
                                 onAdd = { showAdd(SourceType.RECURRING) },
                             )
                         }
-                        BottomNavBar(selected, onSelect = { destination ->
-                            nav.navigate(destination.route) {
-                                popUpTo(Destination.HOME.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        })
+                        BottomNavBar(
+                            selectedRoute = if (isTransactions) {
+                                TRANSACTIONS_ROUTE
+                            } else {
+                                selected?.route ?: Destination.HOME.route
+                            },
+                            onSelect = { destinationRoute ->
+                                nav.navigate(destinationRoute) {
+                                    popUpTo(Destination.HOME.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
                     }
                 }
             },
             floatingActionButton = {
-                if (selected != null && !showLoansFooter && !showRecurringFooter) {
-                    AddFloatingButton(
-                        onClick = { showAdd(selected.category ?: SourceType.LOAN) },
-                    )
+                when {
+                    isTransactions && ready?.portfolio?.accounts?.isNotEmpty() == true -> {
+                        AddFloatingButton(
+                            onClick = {
+                                controller.dismissMessage()
+                                ledgerEditingId = null
+                                ledgerDialogVisible = true
+                            },
+                            transactionsStyle = true,
+                        )
+                    }
+                    selected != null && selected != Destination.HOME &&
+                        !showLoansFooter && !showRecurringFooter -> {
+                        AddFloatingButton(
+                            onClick = { showAdd(selected.category ?: SourceType.LOAN) },
+                        )
+                    }
                 }
             },
             snackbarHost = { SnackbarHost(snackbar) },
@@ -322,12 +378,60 @@ fun ClearlyApp(
                         ContentOrStatus(state.content, controller::retry) { data ->
                             OverviewScreen(
                                 data = data,
-                                onOpen = ::open,
+                                onOpenSource = ::open,
+                                onEditEntry = { entry ->
+                                    controller.dismissMessage()
+                                    ledgerEditingId = entry.id
+                                    ledgerDialogVisible = true
+                                },
                                 onTimeline = { nav.navigate(TIMELINE) },
-                                onAdd = { showAdd() },
-                                monthProgress = { portfolio, month -> controller.monthProgress(portfolio, month) },
+                                onAddTransaction = {
+                                    controller.dismissMessage()
+                                    if (data.portfolio.accounts.isEmpty()) {
+                                        addAccountDialog = true
+                                    } else {
+                                        ledgerEditingId = null
+                                        ledgerDialogVisible = true
+                                    }
+                                },
+                                onAddAccount = {
+                                    controller.dismissMessage()
+                                    addAccountDialog = true
+                                },
+                                onOpenAccount = { account ->
+                                    controller.dismissMessage()
+                                    transactionsAccount = account.name
+                                    nav.navigate(TRANSACTIONS_ROUTE) { launchSingleTop = true }
+                                },
+                                onSeeAllTransactions = {
+                                    controller.dismissMessage()
+                                    transactionsAccount = null
+                                    nav.navigate(TRANSACTIONS_ROUTE) { launchSingleTop = true }
+                                },
                                 upcomingBetween = { portfolio, from, to, includeOverdue ->
                                     controller.upcomingBetween(portfolio, from, to, includeOverdue)
+                                },
+                            )
+                        }
+                    }
+                    composable(TRANSACTIONS_ROUTE) {
+                        ContentOrStatus(state.content, controller::retry) { data ->
+                            TransactionsScreen(
+                                data = data,
+                                selectedAccount = transactionsAccount,
+                                onSelectedAccountChange = { transactionsAccount = it },
+                                onAddAccount = {
+                                    controller.dismissMessage()
+                                    addAccountDialog = true
+                                },
+                                onEditEntry = { entry ->
+                                    controller.dismissMessage()
+                                    ledgerEditingId = entry.id
+                                    ledgerDialogVisible = true
+                                },
+                                onDeleteEntry = { entry ->
+                                    controller.dismissMessage()
+                                    deleteEntryId = entry.id
                                 },
                             )
                         }
@@ -670,6 +774,101 @@ fun ClearlyApp(
                 )
             }
         }
+        if (addAccountDialog) {
+            AddAccountDialog(
+                accounts = ready?.portfolio?.accounts.orEmpty(),
+                saving = state.saving,
+                error = state.actionMessage,
+                onDismiss = {
+                    if (!state.saving) {
+                        addAccountDialog = false
+                        controller.dismissMessage()
+                    }
+                },
+                onSave = { account: LedgerAccount ->
+                    controller.addAccount(account) { addAccountDialog = false }
+                },
+            )
+        }
+        if (ledgerDialogVisible) {
+            val original = if (ledgerEditingId == null) null else ledgerEditingEntry
+            if (ledgerEditingId == null || original != null) {
+                key(ledgerEditingId ?: "new-${transactionsAccount.orEmpty()}") {
+                    LedgerEntryDialog(
+                        original = original,
+                        cards = ready?.portfolio?.cards.orEmpty(),
+                        today = ready?.today ?: LocalDate.now(),
+                        saving = state.saving,
+                        onSave = { entry: LedgerEntry ->
+                            controller.saveEntry(original, entry) {
+                                ledgerDialogVisible = false
+                                ledgerEditingId = null
+                            }
+                        },
+                        onDismiss = {
+                            if (!state.saving) {
+                                ledgerDialogVisible = false
+                                ledgerEditingId = null
+                                controller.dismissMessage()
+                            }
+                        },
+                        error = state.actionMessage,
+                        accounts = ready?.portfolio?.accounts.orEmpty(),
+                        selectedAccount = if (original == null) transactionsAccount else null,
+                    )
+                }
+            }
+        }
+        if (entryToDelete != null) {
+            val entry = entryToDelete
+            val closeDeleteDialog = {
+                deleteEntryId = null
+                controller.dismissMessage()
+            }
+            key(entry.id) {
+                PistacheDialog(
+                    onDismissRequest = { if (!state.saving) closeDeleteDialog() },
+                    title = "Excluir transação?",
+                    icon = ClearlyIcon.WALLET,
+                    dismissEnabled = !state.saving,
+                    content = {
+                        Text(
+                            "Excluir “${entry.description}”?",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onSurface,
+                        )
+                        Text(
+                            "${money(entry.amount)} em ${entry.date.fullLabel()} · ${entry.account}",
+                            color = palette.onSurfaceVariant,
+                        )
+                        Text(
+                            "Esta ação é irreversível e também remove a transação do saldo da conta.",
+                            color = palette.onSurfaceVariant,
+                        )
+                        state.actionMessage?.let { Text(it, color = palette.danger) }
+                    },
+                    actions = {
+                        PistacheDangerButton(
+                            text = if (state.saving) "Excluindo…" else "Excluir transação",
+                            onClick = {
+                                if (!state.saving) {
+                                    controller.deleteEntry(entry) { deleteEntryId = null }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.saving,
+                            filled = true,
+                        )
+                        PistacheTextButton(
+                            text = "Cancelar",
+                            onClick = closeDeleteDialog,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.saving,
+                        )
+                    },
+                )
+            }
+        }
         if (themeDialog) ThemeDialog(
             selected = state.theme,
             onSelect = controller::changeTheme,
@@ -777,14 +976,18 @@ private fun RecurringPausedButton(
 private fun AddFloatingButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    transactionsStyle: Boolean = false,
 ) {
     val palette = pistachePalette()
+    val containerColor = if (transactionsStyle) ClearlyColors.Pistachio else palette.coral
+    val contentColor = if (transactionsStyle) ClearlyColors.PistachioInk else Color.White
+    val shape = if (transactionsStyle) CircleShape else RoundedCornerShape(18.dp)
     FloatingActionButton(
         onClick = onClick,
         modifier = modifier.size(56.dp),
-        shape = RoundedCornerShape(18.dp),
-        containerColor = palette.coral,
-        contentColor = Color.White,
+        shape = shape,
+        containerColor = containerColor,
+        contentColor = contentColor,
         elevation = FloatingActionButtonDefaults.elevation(
             defaultElevation = 3.dp,
             pressedElevation = 5.dp,
@@ -792,7 +995,7 @@ private fun AddFloatingButton(
             hoveredElevation = 3.dp,
         ),
     ) {
-        Symbol(ClearlyIcon.ADD, "Adicionar", tint = Color.White)
+        Symbol(ClearlyIcon.ADD, "Adicionar", tint = contentColor)
     }
 }
 

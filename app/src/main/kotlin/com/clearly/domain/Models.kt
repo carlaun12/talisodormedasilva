@@ -179,11 +179,49 @@ data class Payment(
     val key get() = SourceKey(sourceType, sourceId)
 }
 
+enum class LedgerKind(val label: String) {
+    EXPENSE("Despesa"),
+    INCOME("Receita"),
+    TRANSFER("Transferência"),
+}
+
+enum class LedgerMethod(val label: String) {
+    PIX("Pix"),
+    CREDIT("Crédito"),
+    DEBIT("Débito"),
+    CASH("Dinheiro"),
+    BOLETO("Boleto"),
+    BANK_TRANSFER("Transferência bancária"),
+}
+
+data class LedgerAccount(
+    val name: String,
+    val openingBalance: Long = 0L,
+)
+
+data class LedgerEntry(
+    val id: Long = 0,
+    val description: String,
+    val amount: Long,
+    val date: LocalDate,
+    val kind: LedgerKind,
+    val category: String,
+    val method: LedgerMethod,
+    val cardId: Long? = null,
+    val installments: Int = 1,
+    val note: String = "",
+    val account: String = "",
+    val destination: String? = null,
+    val settled: Boolean = true,
+)
+
 data class Portfolio(
     val loans: List<Loan> = emptyList(),
     val cards: List<CreditCard> = emptyList(),
     val recurring: List<RecurringExpense> = emptyList(),
     val payments: List<Payment> = emptyList(),
+    val entries: List<LedgerEntry> = emptyList(),
+    val accounts: List<LedgerAccount> = emptyList(),
 ) {
     val sources: List<FinancialSource> get() = loans + cards + recurring
 }

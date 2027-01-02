@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import clearly_sync as sync  # noqa: E402
 
 SCHEMA = sync.load_schema()
+SCHEMA_V6 = sync.load_schema(version=6)
 SCHEMA_V5 = sync.load_schema(version=5)
 SCHEMA_V4 = sync.load_schema(version=4)
 SCHEMA_V3 = sync.load_schema(version=3)
@@ -34,6 +35,8 @@ def sample_rows(
     card_bank=None,
     card_closing_day=None,
     card_invoices=None,
+    ledger_entries=None,
+    ledger_accounts=None,
 ):
     loan = {
         "id": 1,
@@ -74,7 +77,7 @@ def sample_rows(
         card["closingDay"] = card_closing_day
     if card_invoices is not None:
         card["invoices"] = card_invoices
-    return {
+    rows = {
         "loans": [loan],
         "cards": [card],
         "recurring": [
@@ -107,10 +110,69 @@ def sample_rows(
         ],
         "setup": [{"id": 1}],
     }
+    if ledger_entries is not None:
+        rows[sync.LEDGER_TABLE] = ledger_entries
+    if ledger_accounts is not None:
+        rows[sync.LEDGER_ACCOUNTS_TABLE] = ledger_accounts
+    return rows
 
 
-def table_schema(name):
-    return next(table for table in SCHEMA.tables if table.name == name)
+def table_schema(name, schema=None):
+    schema = schema or SCHEMA
+    return next(table for table in schema.tables if table.name == name)
+
+
+def make_table_rows(table_name, schema=SCHEMA, seed=1, count=1):
+    table = table_schema(table_name, schema)
+    column_types = {}
+    for column in table.columns:
+        match = re.search(
+            rf"`{re.escape(column)}`\s+([A-Za-z]+)", table.create_sql
+        )
+        column_types[column] = match.group(1).upper() if match else "TEXT"
+    rows = []
+    for index in range(1, count + 1):
+        row = {}
+        for column in table.columns:
+            if column == sync.LEDGER_ID_COLUMN:
+                row[column] = index
+            elif column_types[column] == "INTEGER":
+                row[column] = seed * 100 + index
+            elif column_types[column] == "REAL":
+                row[column] = float(seed * 100 + index)
+            elif column_types[column] == "BLOB":
+                row[column] = f"ledger-{seed}-{index}".encode("ascii")
+            else:
+                row[column] = f"ledger-{seed}-{index}"
+        rows.append(row)
+    return rows
+
+
+def make_ledger_rows(schema=SCHEMA, seed=1, count=1):
+    return make_table_rows(sync.LEDGER_TABLE, schema, seed, count)
+
+
+def make_ledger_account_rows(schema=SCHEMA, seed=1, count=1):
+    return make_table_rows(sync.LEDGER_ACCOUNTS_TABLE, schema, seed, count)
+
+
+def table_values(path, table_name, order_column):
+    conn = sqlite3.connect(str(path))
+    try:
+        return conn.execute(
+            f"SELECT * FROM {sync.quote_ident(table_name)} "
+            f"ORDER BY {sync.quote_ident(order_column)}"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def ledger_values(path):
+    return table_values(path, sync.LEDGER_TABLE, "id")
+
+
+def ledger_account_values(path):
+    return table_values(path, sync.LEDGER_ACCOUNTS_TABLE, "name")
 
 
 def make_db(
@@ -159,11 +221,11 @@ def make_db(
     return path
 
 
-def replace_db(path, rows):
+def replace_db(path, rows, schema=None):
     path = Path(path)
     if path.exists():
         path.unlink()
-    return make_db(path, rows)
+    return make_db(path, rows, schema=schema)
 
 
 def update_db(path, sql, parameters=()):
@@ -432,23 +494,66 @@ class ValidationTest(TempDirTest):
         with self.assertRaises(sync.SyncError):
             db_info(path)
 
-    def test_loads_supported_schema_versions_and_v6_card_columns(self):
-        self.assertEqual(sync.SUPPORTED_SCHEMA_VERSIONS, (3, 4, 5, 6))
-        self.assertEqual(SCHEMA.version, 6)
+    def test_loads_supported_schema_versions_and_v7_ledger_table(self):
+        self.assertEqual(sync.SUPPORTED_SCHEMA_VERSIONS, (3, 4, 5, 6, 7))
+        self.assertEqual(SCHEMA.version, 7)
+        self.assertEqual(SCHEMA_V6.version, 6)
         self.assertEqual(SCHEMA_V5.version, 5)
         self.assertEqual(SCHEMA_V4.version, 4)
         self.assertEqual(SCHEMA_V3.version, 3)
         cards = table_schema("cards")
         self.assertEqual(cards.columns[-2:], ("closingDay", "invoices"))
-        self.assertEqual(sync.load_schema(version=6), SCHEMA)
+        self.assertEqual(sync.load_schema(version=7), SCHEMA)
+        ledger = table_schema(sync.LEDGER_TABLE)
+        self.assertIn(sync.LEDGER_ID_COLUMN, ledger.columns)
+        for column in sync.LEDGER_ENTRY_COLUMNS:
+            self.assertIn(column, ledger.columns)
+        self.assertGreaterEqual(len(ledger.columns), 2)
+        accounts = table_schema(sync.LEDGER_ACCOUNTS_TABLE)
+        self.assertEqual(accounts.columns, sync.LEDGER_ACCOUNT_COLUMNS)
         path = make_db(
             self.root / "v6-card-fields.db",
             sample_rows(card_closing_day=20, card_invoices='{"2027-01": 50000}'),
+            schema=SCHEMA_V6,
         )
-        self.assertFalse(db_info(path).empty)
+        self.assertFalse(db_info(path, SCHEMA_V6).empty)
         self.assertEqual(
             card_billing_values(path), (20, '{"2027-01": 50000}')
         )
+        ledger_path = make_db(
+            self.root / "v7-ledger-fields.db",
+            sample_rows(
+                ledger_entries=make_ledger_rows(SCHEMA),
+                ledger_accounts=make_ledger_account_rows(SCHEMA),
+            ),
+        )
+        self.assertFalse(db_info(ledger_path).empty)
+
+    def test_rejects_v7_schema_without_ledger_tables(self):
+        for missing in (sync.LEDGER_TABLE, sync.LEDGER_ACCOUNTS_TABLE):
+            incompatible = sync.Schema(
+                SCHEMA.version,
+                SCHEMA.identity_hash,
+                tuple(table for table in SCHEMA.tables if table.name != missing),
+            )
+            with self.assertRaises(sync.SyncError) as caught:
+                sync.SchemaCatalog({SCHEMA.version: incompatible}).for_version(SCHEMA.version)
+            self.assertTrue(caught.exception.fatal)
+
+    def test_rejects_v7_schema_that_changes_v6_table(self):
+        tables = tuple(
+            sync.TableSchema(table.name, table.columns[:-1], table.create_sql)
+            if table.name == "loans"
+            else table
+            for table in SCHEMA.tables
+        )
+        incompatible = sync.Schema(SCHEMA.version, SCHEMA.identity_hash, tables)
+        path = make_db(
+            self.root / "incompatible-v7.db", sample_rows(), schema=incompatible
+        )
+        with self.assertRaises(sync.SyncError) as caught:
+            db_info(path, incompatible)
+        self.assertTrue(caught.exception.fatal)
 
 
 class LogicalHashTest(TempDirTest):
@@ -568,6 +673,37 @@ class LogicalHashTest(TempDirTest):
             db_info(card_bank).logical_hash,
         }
         self.assertEqual(len(hashes), 3)
+
+
+    def test_v7_projects_to_v6_hash_only_when_both_ledger_tables_are_empty(self):
+        v6 = make_db(self.root / "v6-base.db", sample_rows(), schema=SCHEMA_V6)
+        v7 = make_db(self.root / "v7-base.db", sample_rows(), schema=SCHEMA)
+        self.assertEqual(
+            db_info(v6, SCHEMA_V6).logical_hash,
+            db_info(v7).logical_hash,
+        )
+        with_entries = make_db(
+            self.root / "v7-entries.db",
+            sample_rows(ledger_entries=make_ledger_rows(SCHEMA)),
+            schema=SCHEMA,
+        )
+        with_accounts = make_db(
+            self.root / "v7-accounts.db",
+            sample_rows(ledger_accounts=make_ledger_account_rows(SCHEMA)),
+            schema=SCHEMA,
+        )
+        changed_accounts = make_db(
+            self.root / "v7-accounts-changed.db",
+            sample_rows(ledger_accounts=make_ledger_account_rows(SCHEMA, seed=2)),
+            schema=SCHEMA,
+        )
+        hashes = {
+            db_info(v7).logical_hash,
+            db_info(with_entries).logical_hash,
+            db_info(with_accounts).logical_hash,
+            db_info(changed_accounts).logical_hash,
+        }
+        self.assertEqual(len(hashes), 4)
 
 
 class LocalApplyTest(TempDirTest):
@@ -864,7 +1000,7 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 6)
+        self.assertEqual(baseline.schema_version, 7)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
 
         make_db(self.android, sample_rows(total_installments=10))
@@ -872,7 +1008,7 @@ class SyncFlowTest(TempDirTest):
         self.assertEqual(result, "android-para-linux")
         self.assertEqual(10, loan_total_installments(self.paths.local_db))
 
-    def test_upgrade_from_v4_to_v6_preserves_hash_and_accepts_v4_baseline(self):
+    def test_upgrade_from_v4_to_v7_preserves_hash_and_accepts_v4_baseline(self):
         make_db(self.android, sample_rows(total_installments=12), schema=SCHEMA_V4)
         result, _ = self.run_sync()
         self.assertEqual(result, "importado")
@@ -893,11 +1029,11 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 6)
+        self.assertEqual(baseline.schema_version, 7)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
         self.assertEqual(baseline.android_hash, v4_hash)
 
-    def test_upgrade_from_v5_to_v6_preserves_hash_and_accepts_v5_baseline(self):
+    def test_upgrade_from_v5_to_v7_preserves_hash_and_accepts_v5_baseline(self):
         rows = sample_rows(
             total_installments=12, loan_bank="Nubank", card_bank="Itaú"
         )
@@ -921,9 +1057,41 @@ class SyncFlowTest(TempDirTest):
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")
         baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
-        self.assertEqual(baseline.schema_version, 6)
+        self.assertEqual(baseline.schema_version, 7)
         self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
         self.assertEqual(baseline.android_hash, v5_hash)
+
+    def test_upgrade_from_v6_to_v7_preserves_hash_and_accepts_v6_baseline(self):
+        rows = sample_rows(
+            total_installments=12,
+            loan_bank="Nubank",
+            card_bank="Itaú",
+            card_closing_day=20,
+            card_invoices='{"2027-01": 50000}',
+        )
+        make_db(self.android, rows, schema=SCHEMA_V6)
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(6, sync.read_user_version(self.paths.local_db))
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA_V6)
+        self.assertEqual(baseline.schema_version, 6)
+        self.assertEqual(baseline.identity_hash, SCHEMA_V6.identity_hash)
+        v6_hash = baseline.android_hash
+        self.assertEqual(
+            v6_hash, db_info(self.paths.local_db, SCHEMA_V6).logical_hash
+        )
+
+        make_db(self.android, rows, schema=SCHEMA)
+        make_db(self.paths.local_db, rows, schema=SCHEMA)
+        self.assertEqual(v6_hash, db_info(self.android).logical_hash)
+        self.assertEqual(v6_hash, db_info(self.paths.local_db).logical_hash)
+
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+        baseline = sync.load_baseline(self.paths.baseline, self.serial, SCHEMA)
+        self.assertEqual(baseline.schema_version, 7)
+        self.assertEqual(baseline.identity_hash, SCHEMA.identity_hash)
+        self.assertEqual(baseline.android_hash, v6_hash)
 
     def test_syncs_banks_both_directions(self):
         make_db(
@@ -1004,6 +1172,64 @@ class SyncFlowTest(TempDirTest):
         self.assertEqual(
             card_billing_values(self.android),
             (25, '{"2027-03": 75000}'),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "iguais")
+
+    def test_syncs_ledger_entries_and_accounts_both_directions(self):
+        make_db(
+            self.android,
+            sample_rows(
+                ledger_entries=make_ledger_rows(SCHEMA, seed=1),
+                ledger_accounts=make_ledger_account_rows(SCHEMA, seed=1),
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "importado")
+        self.assertEqual(
+            ledger_values(self.paths.local_db),
+            ledger_values(self.android),
+        )
+        self.assertEqual(
+            ledger_account_values(self.paths.local_db),
+            ledger_account_values(self.android),
+        )
+
+        make_db(
+            self.android,
+            sample_rows(
+                ledger_entries=make_ledger_rows(SCHEMA, seed=2),
+                ledger_accounts=make_ledger_account_rows(SCHEMA, seed=2),
+            ),
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "android-para-linux")
+        self.assertEqual(
+            ledger_values(self.paths.local_db),
+            ledger_values(self.android),
+        )
+        self.assertEqual(
+            ledger_account_values(self.paths.local_db),
+            ledger_account_values(self.android),
+        )
+
+        make_db(
+            self.paths.local_db,
+            sample_rows(
+                ledger_entries=make_ledger_rows(SCHEMA, seed=3),
+                ledger_accounts=make_ledger_account_rows(SCHEMA, seed=3),
+            ),
+            schema=SCHEMA,
+        )
+        result, _ = self.run_sync()
+        self.assertEqual(result, "linux-para-android")
+        self.assertEqual(
+            ledger_values(self.android),
+            ledger_values(self.paths.local_db),
+        )
+        self.assertEqual(
+            ledger_account_values(self.android),
+            ledger_account_values(self.paths.local_db),
         )
         result, _ = self.run_sync()
         self.assertEqual(result, "iguais")

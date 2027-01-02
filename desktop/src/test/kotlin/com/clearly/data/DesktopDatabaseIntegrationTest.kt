@@ -468,6 +468,7 @@ class DesktopDatabaseIntegrationTest {
 
             val connection = BundledSQLiteDriver().open(path.toString())
             try {
+                connection.execSQL("PRAGMA busy_timeout = 5000")
                 connection.execSQL(
                     "CREATE TRIGGER fail_loan_payment_delete BEFORE DELETE ON payments " +
                         "WHEN OLD.sourceType = 'LOAN' BEGIN SELECT RAISE(ABORT, 'falha'); END",
@@ -487,6 +488,7 @@ class DesktopDatabaseIntegrationTest {
 
             val cleanup = BundledSQLiteDriver().open(path.toString())
             try {
+                cleanup.execSQL("PRAGMA busy_timeout = 5000")
                 cleanup.execSQL("DROP TRIGGER fail_loan_payment_delete")
             } finally {
                 cleanup.close()

@@ -27,3 +27,16 @@ internal val cardInvoicesMigrationStatements = listOf(
     "ALTER TABLE cards ADD COLUMN closingDay INTEGER",
     "ALTER TABLE cards ADD COLUMN invoices TEXT",
 )
+
+internal val ledgerEntriesMigrationStatements = listOf(
+    "CREATE TABLE IF NOT EXISTS `ledger_entries` (" +
+        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`description` TEXT NOT NULL, `amount` INTEGER NOT NULL, `date` INTEGER NOT NULL, " +
+        "`kind` TEXT NOT NULL, `category` TEXT NOT NULL, `method` TEXT NOT NULL, " +
+        "`cardId` INTEGER, `installments` INTEGER NOT NULL, `note` TEXT NOT NULL, " +
+        "`firstInvoiceMonth` TEXT, `account` TEXT NOT NULL, `destination` TEXT, " +
+        "`settled` INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS `ledger_accounts` (" +
+        "`name` TEXT NOT NULL, `openingBalance` INTEGER NOT NULL, " +
+        "PRIMARY KEY(`name`))",
+)

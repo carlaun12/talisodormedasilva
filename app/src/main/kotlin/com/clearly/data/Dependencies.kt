@@ -34,4 +34,5 @@ internal fun clearlyDatabaseBuilder(context: Context, name: String) =
             loanInstallmentsMigration,
             issuerBankMigration,
             cardInvoicesMigration,
+            ledgerEntriesMigration,
         )

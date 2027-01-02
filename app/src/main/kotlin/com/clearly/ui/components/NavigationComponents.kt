@@ -270,8 +270,60 @@ enum class Destination(val route: String, val label: String, val icon: ClearlyIc
     RECURRING("recurring", "Recorrentes", ClearlyIcon.AUTORENEW, SourceType.RECURRING),
 }
 
+internal const val TRANSACTIONS_ROUTE = "transactions"
+
+private data class BottomNavItem(
+    val route: String,
+    val label: String,
+    val icon: ClearlyIcon,
+)
+
+private val mainNavItems = listOf(
+    BottomNavItem(Destination.HOME.route, Destination.HOME.label, Destination.HOME.icon),
+    BottomNavItem(TRANSACTIONS_ROUTE, "Transações", ClearlyIcon.WALLET),
+    BottomNavItem(Destination.CARDS.route, Destination.CARDS.label, Destination.CARDS.icon),
+    BottomNavItem(Destination.LOANS.route, Destination.LOANS.label, Destination.LOANS.icon),
+    BottomNavItem(Destination.RECURRING.route, Destination.RECURRING.label, Destination.RECURRING.icon),
+)
+
 @Composable
-fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit) {
+private fun BottomNavTab(
+    label: String,
+    active: Boolean,
+    maxWidth: Dp,
+    foreground: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit,
+) {
+    val palette = pistachePalette()
+    Column(
+        modifier.heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp))
+            .selectable(active, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            Modifier.width(54.dp).height(32.dp).clip(CircleShape)
+                .background(if (active) palette.mintDeep else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            icon()
+        }
+        TabLabel(
+            label = label,
+            maxWidth = maxWidth,
+            color = foreground,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            ),
+        )
+    }
+}
+
+@Composable
+fun BottomNavBar(selectedRoute: String, onSelect: (String) -> Unit) {
     val palette = pistachePalette()
     val barShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     Box(
@@ -279,41 +331,39 @@ fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit) {
             .navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tabWidth = maxWidth / Destination.entries.size
+            val tabWidth = maxWidth / mainNavItems.size
             Row(Modifier.fillMaxWidth().selectableGroup()) {
-                Destination.entries.forEach { destination ->
-                    val active = destination == selected
+                mainNavItems.forEach { item ->
+                    val active = selectedRoute == item.route
                     val foreground = if (active) palette.accent else palette.onSurfaceVariant
-                    Column(
-                        Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp))
-                            .selectable(active, role = Role.Tab, onClick = { onSelect(destination) })
-                            .padding(horizontal = 2.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Box(
-                            Modifier.width(54.dp).height(32.dp).clip(CircleShape)
-                                .background(if (active) palette.mintDeep else Color.Transparent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val icon = if (active && destination == Destination.HOME) {
+                    BottomNavTab(
+                        label = item.label,
+                        active = active,
+                        maxWidth = tabWidth,
+                        foreground = foreground,
+                        onClick = { onSelect(item.route) },
+                        modifier = Modifier.weight(1f),
+                        icon = {
+                            val icon = if (active && item.icon == ClearlyIcon.HOME) {
                                 ClearlyIcon.HOME_FILLED
                             } else {
-                                destination.icon
+                                item.icon
                             }
                             Symbol(icon, null, tint = foreground)
-                        }
-                        TabLabel(
-                            label = destination.label,
-                            maxWidth = tabWidth,
-                            color = foreground,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                        )
-                    }
+                        },
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+fun BottomNavBar(selected: Destination, onSelect: (Destination) -> Unit) {
+    BottomNavBar(
+        selectedRoute = selected.route,
+        onSelect = { route ->
+            Destination.entries.find { it.route == route }?.let(onSelect)
+        },
+    )
 }

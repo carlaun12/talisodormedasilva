@@ -28,7 +28,8 @@ from typing import Callable, Mapping, Optional, Sequence, Union
 APP_ID = "com.clearly"
 REMOTE_DB = "databases/clearly.db"
 SCHEMA_DIRECTORY = Path("app/schemas/com.clearly.data.ClearlyDatabase")
-LATEST_SCHEMA_VERSION = 6
+LATEST_SCHEMA_VERSION = 7
+CARD_BILLING_SCHEMA_VERSION = 6
 BANK_SCHEMA_VERSION = 5
 INSTALLMENTS_SCHEMA_VERSION = 4
 LEGACY_SCHEMA_VERSION = 3
@@ -36,10 +37,16 @@ SUPPORTED_SCHEMA_VERSIONS = (
     LEGACY_SCHEMA_VERSION,
     INSTALLMENTS_SCHEMA_VERSION,
     BANK_SCHEMA_VERSION,
+    CARD_BILLING_SCHEMA_VERSION,
     LATEST_SCHEMA_VERSION,
 )
 LOANS_TABLE = "loans"
 CARDS_TABLE = "cards"
+LEDGER_TABLE = "ledger_entries"
+LEDGER_ACCOUNTS_TABLE = "ledger_accounts"
+LEDGER_ID_COLUMN = "id"
+LEDGER_ENTRY_COLUMNS = ("id", "account", "destination", "settled")
+LEDGER_ACCOUNT_COLUMNS = ("name", "openingBalance")
 INSTALLMENTS_COLUMN = "totalInstallments"
 BANK_COLUMN = "bank"
 CLOSING_DAY_COLUMN = "closingDay"
@@ -88,6 +95,44 @@ class Baseline:
     linux_hash: str
 
 
+def validate_schema_compatibility(schema: Schema, base_schema: Schema) -> None:
+    """Confere que a v7 é exatamente a v6 mais as tabelas do ledger."""
+    if schema.version != LATEST_SCHEMA_VERSION:
+        return
+    base_tables = {table.name: table for table in base_schema.tables}
+    schema_tables = {table.name: table for table in schema.tables}
+    expected_tables = set(base_tables) | {LEDGER_TABLE, LEDGER_ACCOUNTS_TABLE}
+    if len(schema_tables) != len(schema.tables) or set(schema_tables) != expected_tables:
+        raise SyncError(
+            f"schema Room v{schema.version} incompatível: esperava as tabelas "
+            f"da v{base_schema.version} mais {LEDGER_TABLE} e {LEDGER_ACCOUNTS_TABLE}",
+            fatal=True,
+        )
+    for name, base_table in base_tables.items():
+        table = schema_tables[name]
+        if table.columns != base_table.columns or table.create_sql != base_table.create_sql:
+            raise SyncError(
+                f"schema Room v{schema.version} incompatível com v{base_schema.version} "
+                f"na tabela {name}",
+                fatal=True,
+            )
+    ledger = schema_tables[LEDGER_TABLE]
+    if (
+        not set(LEDGER_ENTRY_COLUMNS).issubset(ledger.columns)
+        or len(ledger.columns) < 2
+    ):
+        raise SyncError(
+            f"tabela {LEDGER_TABLE} incompatível no schema Room v{schema.version}",
+            fatal=True,
+        )
+    accounts = schema_tables[LEDGER_ACCOUNTS_TABLE]
+    if accounts.columns != LEDGER_ACCOUNT_COLUMNS:
+        raise SyncError(
+            f"tabela {LEDGER_ACCOUNTS_TABLE} incompatível no schema Room v{schema.version}",
+            fatal=True,
+        )
+
+
 class SchemaCatalog:
     """Carrega sob demanda os schemas Room suportados."""
 
@@ -103,7 +148,17 @@ class SchemaCatalog:
             )
         if version not in self._schemas:
             self._schemas[version] = load_schema(version=version)
-        return self._schemas[version]
+        schema = self._schemas[version]
+        if schema.version != version:
+            raise SyncError(
+                f"schema Room carregado como v{version} contém v{schema.version}",
+                fatal=True,
+            )
+        if version == LATEST_SCHEMA_VERSION:
+            validate_schema_compatibility(
+                schema, self.for_version(CARD_BILLING_SCHEMA_VERSION)
+            )
+        return schema
 
 
 def load_schema(path: Optional[Path] = None, version: Optional[int] = None) -> Schema:
@@ -139,7 +194,12 @@ def load_schema(path: Optional[Path] = None, version: Optional[int] = None) -> S
         )
     if not tables:
         raise SyncError("o schema Room não contém tabelas", fatal=True)
-    return Schema(actual_version, str(database["identityHash"]), tables)
+    schema = Schema(actual_version, str(database["identityHash"]), tables)
+    if schema.version == LATEST_SCHEMA_VERSION:
+        validate_schema_compatibility(
+            schema, load_schema(version=CARD_BILLING_SCHEMA_VERSION)
+        )
+    return schema
 
 
 def as_schema_catalog(schema: Union[Schema, SchemaCatalog]) -> SchemaCatalog:
@@ -224,6 +284,33 @@ def has_card_billing(conn: sqlite3.Connection, schema: Schema, database: str = "
     )
 
 
+def _table_has_rows(
+    conn: sqlite3.Connection,
+    schema: Schema,
+    table_name: str,
+    database: str = "main",
+) -> bool:
+    table = next((candidate for candidate in schema.tables if candidate.name == table_name), None)
+    if table is None:
+        return False
+    source = f'{quote_ident(database)}.{quote_ident(table_name)}'
+    try:
+        row = conn.execute(f"SELECT 1 FROM {source} LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        raise SyncError(f"falha ao ler a tabela {table_name}: {exc}", fatal=True) from exc
+    return row is not None
+
+
+def has_ledger_entries(conn: sqlite3.Connection, schema: Schema, database: str = "main") -> bool:
+    """Indica se alguma linha v7 foi inserida em ``ledger_entries``."""
+    return _table_has_rows(conn, schema, LEDGER_TABLE, database)
+
+
+def has_ledger_accounts(conn: sqlite3.Connection, schema: Schema, database: str = "main") -> bool:
+    """Indica se alguma linha v7 foi inserida em ``ledger_accounts``."""
+    return _table_has_rows(conn, schema, LEDGER_ACCOUNTS_TABLE, database)
+
+
 def _schema_for_version(
     version: int,
     legacy_schema: Optional[Schema] = None,
@@ -245,13 +332,23 @@ def hash_schema(
 ) -> Schema:
     """Projeta schemas novos para preservar os hashes oficiais anteriores.
 
-    v6 sem ``closingDay`` nem ``invoices`` preenchidos em cartões projeta para
-    v5; v5 sem nenhum banco preenchido projeta para v4; v4 sem parcelas
-    (inclusive após as projeções anteriores) projeta para v3. Com qualquer
+    v7 sem linhas em ``ledger_entries`` nem em ``ledger_accounts`` projeta
+    para v6; v6 sem ``closingDay`` nem ``invoices`` preenchidos em cartões
+    projeta para v5; v5 sem nenhum banco preenchido projeta para v4; v4 sem
+    parcelas (inclusive após as projeções anteriores) projeta para v3. Com
+    qualquer transação ou conta em v7, usa o hash v7 completo; com qualquer
     banco preenchido, usa o hash v5 completo, incluindo a coluna bank; com
     qualquer dado de fechamento ou faturas em cartão, usa o hash v6 completo.
     """
-    if schema.version == LATEST_SCHEMA_VERSION and not has_card_billing(
+    if (
+        schema.version == LATEST_SCHEMA_VERSION
+        and not has_ledger_entries(conn, schema, database)
+        and not has_ledger_accounts(conn, schema, database)
+    ):
+        schema = _schema_for_version(
+            CARD_BILLING_SCHEMA_VERSION, legacy_schema, catalog
+        )
+    if schema.version == CARD_BILLING_SCHEMA_VERSION and not has_card_billing(
         conn, schema, database
     ):
         schema = _schema_for_version(BANK_SCHEMA_VERSION, legacy_schema, catalog)
@@ -326,6 +423,10 @@ def open_readwrite(path: Path, busy_timeout_ms: int = 5000) -> sqlite3.Connectio
 
 
 def validate_database(conn: sqlite3.Connection, schema: Schema) -> None:
+    if schema.version == LATEST_SCHEMA_VERSION:
+        validate_schema_compatibility(
+            schema, load_schema(version=CARD_BILLING_SCHEMA_VERSION)
+        )
     try:
         check = [row[0] for row in conn.execute("PRAGMA quick_check").fetchall()]
         if check != ["ok"]:

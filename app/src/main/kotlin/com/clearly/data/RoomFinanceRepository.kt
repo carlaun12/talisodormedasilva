@@ -6,6 +6,10 @@ import com.clearly.domain.CreditCard
 import com.clearly.domain.CardInvoice
 import com.clearly.domain.FinanceRepository
 import com.clearly.domain.FinancialSource
+import com.clearly.domain.LedgerAccount
+import com.clearly.domain.LedgerEntry
+import com.clearly.domain.LedgerKind
+import com.clearly.domain.LedgerMethod
 import com.clearly.domain.Loan
 import com.clearly.domain.PaymentMethod
 import com.clearly.domain.Portfolio
@@ -16,6 +20,7 @@ import com.clearly.domain.SourceType
 import com.clearly.domain.automaticCardName
 import com.clearly.domain.canRecordPayment
 import com.clearly.domain.canReopenAfterRemoving
+import com.clearly.domain.invoiceMonth
 import com.clearly.domain.isAutomaticCardName
 import com.clearly.domain.normalizeBank
 import com.clearly.domain.normalizedName
@@ -32,7 +37,7 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
     private val dao = database.financeDao()
 
     override fun observe() = database.invalidationTracker
-        .createFlow("loans", "cards", "recurring", "payments")
+        .createFlow("loans", "cards", "recurring", "payments", "ledger_entries", "ledger_accounts")
         .map { load() }
 
     override suspend fun load(): Portfolio = database.withTransaction {
@@ -41,6 +46,8 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
             cards = dao.cards().map(CardEntity::toModel),
             recurring = dao.recurring().map(RecurringEntity::toModel),
             payments = dao.payments().map(PaymentEntity::toModel),
+            entries = dao.ledgerEntries().map(LedgerEntryEntity::toModel),
+            accounts = dao.accounts().map(LedgerAccountEntity::toModel),
         )
     }
 
@@ -99,12 +106,17 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
             val current = stored.toModel()
             check(current == card) { "Cartão foi alterado." }
             val updated = current.withInvoices(closingDay, dueDay, invoices)
-            val paidMonths = dao.payments()
-                .filter { it.sourceType == SourceType.CARD && it.sourceId == card.id }
-                .map { YearMonth.from(it.dueDate) }
-                .toSet()
+            val paidMonths = paidCardMonths(card.id)
             check(updated.invoices.none { it.month in paidMonths }) {
                 "Não é possível reabrir faturas de meses já pagos."
+            }
+            val minimumInvoices = openCreditInvoiceTotals(current, closingDay, paidMonths)
+            val updatedAmounts = updated.invoices.associate { it.month to it.amount }
+            minimumInvoices.forEach { (month, minimum) ->
+                val amount = updatedAmounts[month] ?: 0L
+                check(amount >= minimum) {
+                    "A fatura de $month não pode ficar abaixo do total das parcelas em aberto."
+                }
             }
             dao.update(CardEntity(updated))
         }
@@ -275,6 +287,244 @@ class RoomFinanceRepository @Inject constructor(private val database: ClearlyDat
                 SourceType.RECURRING -> dao.expense(key.id)?.let { dao.update(it.copy(muted = muted)) }
             }
         }
+    }
+
+    override suspend fun addAccount(account: LedgerAccount) {
+        val name = normalizedName(account.name)
+        validateName(name)?.let { throw IllegalArgumentException(it) }
+        database.withTransaction {
+            require(dao.accounts().none { it.name.equals(name, ignoreCase = true) }) {
+                "Já existe uma conta com esse nome."
+            }
+            dao.insertAccount(LedgerAccountEntity(name = name, openingBalance = account.openingBalance))
+        }
+    }
+
+    override suspend fun saveEntry(original: LedgerEntry?, entry: LedgerEntry) {
+        database.withTransaction {
+            val normalized = validateEntry(entry)
+            val stored = if (original == null) {
+                require(entry.id == 0L) { "Uma nova transação não deve ter identificador." }
+                null
+            } else {
+                require(entry.id == original.id) { "Transação foi alterada." }
+                val current = checkNotNull(dao.ledgerEntry(original.id)) { "Transação não encontrada." }
+                check(current.toModel() == original) { "Transação foi alterada." }
+                current
+            }
+
+            val oldCredit = original?.isCreditExpense() == true
+            val newCredit = normalized.isCreditExpense()
+            val creditPlanChanged = when {
+                oldCredit && newCredit -> original!!.let {
+                    it.date != normalized.date || it.amount != normalized.amount ||
+                        it.cardId != normalized.cardId || it.installments != normalized.installments
+                }
+                else -> oldCredit != newCredit
+            }
+
+            var firstInvoiceMonth = stored?.firstInvoiceMonth
+            when {
+                creditPlanChanged -> {
+                    if (oldCredit) {
+                        reverseCreditInvoices(original!!, stored?.firstInvoiceMonth)
+                    }
+                    if (newCredit) {
+                        val card = requireCreditCard(normalized.cardId)
+                        val closingDay = requireUsableClosing(card)
+                        val firstMonth = invoiceMonth(normalized.date, closingDay, card.dueDay)
+                        applyCreditInvoices(normalized, firstMonth)
+                        firstInvoiceMonth = firstMonth
+                    } else {
+                        firstInvoiceMonth = null
+                    }
+                }
+                newCredit -> {
+                    if (firstInvoiceMonth == null) {
+                        val card = requireCreditCard(normalized.cardId)
+                        val closingDay = requireUsableClosing(card)
+                        firstInvoiceMonth = invoiceMonth(normalized.date, closingDay, card.dueDay)
+                    }
+                }
+                else -> firstInvoiceMonth = null
+            }
+
+            val entity = LedgerEntryEntity(normalized, firstInvoiceMonth)
+            if (stored == null) {
+                dao.insertLedgerEntry(entity)
+            } else {
+                dao.updateLedgerEntry(entity)
+            }
+        }
+    }
+
+    override suspend fun deleteEntry(entry: LedgerEntry) {
+        database.withTransaction {
+            val stored = checkNotNull(dao.ledgerEntry(entry.id)) { "Transação não encontrada." }
+            check(stored.toModel() == entry) { "Transação foi alterada." }
+            val model = stored.toModel()
+            if (model.isCreditExpense()) {
+                reverseCreditInvoices(model, stored.firstInvoiceMonth)
+            }
+            check(dao.deleteLedgerEntry(entry.id) == 1) { "Transação não encontrada." }
+        }
+    }
+
+    private suspend fun validateEntry(entry: LedgerEntry): LedgerEntry {
+        validateName(entry.description)?.let { throw IllegalArgumentException(it) }
+        require(entry.amount > 0) { "Informe um valor positivo." }
+        val category = entry.category.trim()
+        require(category.isNotEmpty()) { "Escolha ou informe uma categoria." }
+        require(category.length <= MaxLedgerCategoryLength) {
+            "Informe no máximo $MaxLedgerCategoryLength caracteres."
+        }
+        val note = entry.note.trim()
+        require(note.length <= MaxLedgerNoteLength) {
+            "Informe no máximo $MaxLedgerNoteLength caracteres."
+        }
+
+        val account = normalizedName(entry.account)
+        require(account.isNotEmpty()) { "Escolha a conta da transação." }
+        val accountNames = dao.accounts().map { it.name }.toSet()
+        require(account in accountNames) { "A conta selecionada não existe." }
+
+        val rawDestination = entry.destination?.trim()?.takeIf { it.isNotEmpty() }
+        val destination: String? = if (entry.kind == LedgerKind.TRANSFER) {
+            val accountDestination = rawDestination
+                ?: throw IllegalArgumentException("Informe a conta de destino da transferência.")
+            require(accountDestination in accountNames) { "A conta de destino não existe." }
+            require(accountDestination != account) {
+                "A conta de destino deve ser diferente da conta de origem."
+            }
+            accountDestination
+        } else {
+            require(rawDestination == null) { "Informe conta de destino apenas em transferências." }
+            null
+        }
+
+        val credit = entry.isCreditExpense()
+        if (entry.method == LedgerMethod.CREDIT && !credit) {
+            throw IllegalArgumentException("Crédito disponível apenas para despesas.")
+        }
+        if (credit) {
+            requireCreditCard(entry.cardId)
+            require(entry.installments in 1..MaxLedgerInstallments) {
+                "Informe um número de parcelas entre 1 e $MaxLedgerInstallments."
+            }
+            require(entry.installments <= entry.amount) {
+                "Cada parcela deve ter pelo menos R\$ 0,01. Informe no máximo ${entry.amount} parcelas."
+            }
+        } else {
+            require(entry.cardId == null) { "O cartão só se aplica a compras no crédito." }
+            require(entry.installments == 1) { "O parcelamento só se aplica a compras no crédito." }
+        }
+
+        return entry.copy(
+            description = normalizedName(entry.description),
+            category = category,
+            note = note,
+            account = account,
+            destination = destination,
+        )
+    }
+
+    private suspend fun requireCreditCard(cardId: Long?): CreditCard {
+        val id = requireNotNull(cardId) { "Escolha o cartão da compra." }
+        val card = checkNotNull(dao.card(id)?.toModel()) { "O cartão escolhido não existe no portfólio." }
+        requireUsableClosing(card)
+        return card
+    }
+
+    private fun requireUsableClosing(card: CreditCard): Int {
+        val closingDay = card.closingDay
+            ?: throw IllegalArgumentException("O cartão selecionado não tem um dia de fechamento válido.")
+        require(closingDay in 1..31 && card.dueDay in 1..31) {
+            "O cartão selecionado não tem um dia de fechamento válido."
+        }
+        return closingDay
+    }
+
+    private suspend fun paidCardMonths(cardId: Long): Set<YearMonth> = dao.payments()
+        .asSequence()
+        .filter { it.sourceType == SourceType.CARD && it.sourceId == cardId }
+        .map { YearMonth.from(it.dueDate) }
+        .toSet()
+
+    private suspend fun openCreditInvoiceTotals(
+        card: CreditCard,
+        fallbackClosingDay: Int,
+        paidMonths: Set<YearMonth>,
+    ): Map<YearMonth, Long> {
+        val closingDay = card.closingDay ?: fallbackClosingDay
+        val totals = mutableMapOf<YearMonth, Long>()
+        for (stored in dao.ledgerEntries()) {
+            val entry = stored.toModel()
+            if (!entry.isCreditExpense() || entry.cardId != card.id) continue
+            val firstMonth = stored.firstInvoiceMonth
+                ?: invoiceMonth(entry.date, closingDay, card.dueDay)
+            for (installment in creditInstallments(entry, firstMonth)) {
+                if (installment.month in paidMonths) continue
+                totals[installment.month] = Math.addExact(
+                    totals[installment.month] ?: 0L,
+                    installment.amount,
+                )
+            }
+        }
+        return totals
+    }
+
+    private suspend fun applyCreditInvoices(entry: LedgerEntry, firstInvoiceMonth: YearMonth) {
+        val card = checkNotNull(dao.card(requireNotNull(entry.cardId))?.toModel()) {
+            "O cartão da compra não existe no portfólio."
+        }
+        val closingDay = requireUsableClosing(card)
+        val plan = creditInstallments(entry, firstInvoiceMonth)
+        val paidMonths = paidCardMonths(card.id)
+        val blocked = plan.firstOrNull { it.month in paidMonths }
+        check(blocked == null) {
+            "Não é possível incluir parcelas em uma fatura já paga (${blocked?.month})."
+        }
+        val invoices = card.invoices.associate { it.month to it.amount }.toMutableMap()
+        plan.forEach { installment ->
+            invoices[installment.month] = Math.addExact(invoices[installment.month] ?: 0L, installment.amount)
+        }
+        val updated = card.withInvoices(
+            closingDay,
+            card.dueDay,
+            invoices.map { CardInvoice(it.key, it.value) },
+        )
+        if (updated != card) dao.update(CardEntity(updated))
+    }
+
+    private suspend fun reverseCreditInvoices(entry: LedgerEntry, firstInvoiceMonth: YearMonth?) {
+        val card = checkNotNull(dao.card(requireNotNull(entry.cardId))?.toModel()) {
+            "O cartão da compra não existe no portfólio."
+        }
+        val closingDay = requireUsableClosing(card)
+        val firstMonth = firstInvoiceMonth ?: invoiceMonth(entry.date, closingDay, card.dueDay)
+        val plan = creditInstallments(entry, firstMonth)
+        val paidMonths = paidCardMonths(card.id)
+        val invoices = card.invoices.associate { it.month to it.amount }.toMutableMap()
+        var changed = false
+        plan.forEach { installment ->
+            if (installment.month in paidMonths) return@forEach
+            val current = checkNotNull(invoices[installment.month]) {
+                "A fatura de ${installment.month} está ausente e não contém a parcela em aberto desta compra."
+            }
+            check(current >= installment.amount) {
+                "A fatura de ${installment.month} foi alterada e não contém o valor desta compra."
+            }
+            val remaining = current - installment.amount
+            if (remaining == 0L) invoices.remove(installment.month) else invoices[installment.month] = remaining
+            changed = true
+        }
+        if (!changed) return
+        val updated = card.withInvoices(
+            closingDay,
+            card.dueDay,
+            invoices.map { CardInvoice(it.key, it.value) },
+        )
+        if (updated != card) dao.update(CardEntity(updated))
     }
 
     private suspend fun validatePaymentCard(method: PaymentMethod, cardId: Long?): Long? {

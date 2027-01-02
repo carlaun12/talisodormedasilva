@@ -10,6 +10,8 @@ import com.clearly.domain.FinancialSource
 import com.clearly.domain.GetDueThisMonth
 import com.clearly.domain.GetTotalOwed
 import com.clearly.domain.GetUpcomingPayments
+import com.clearly.domain.LedgerAccount
+import com.clearly.domain.LedgerEntry
 import com.clearly.domain.Loan
 import com.clearly.domain.MarkPaid
 import com.clearly.domain.Payment
@@ -217,6 +219,21 @@ class ClearlyController(
     fun mute(source: FinancialSource, muted: Boolean) = update {
         repository.setMuted(source.key, muted)
     }
+
+    fun addAccount(account: LedgerAccount, onSuccess: () -> Unit) =
+        update("Conta adicionada", onSuccess) {
+            repository.addAccount(account)
+        }
+
+    fun saveEntry(original: LedgerEntry?, entry: LedgerEntry, onSuccess: () -> Unit) =
+        update(if (original == null) "Transação adicionada" else "Transação atualizada", onSuccess) {
+            repository.saveEntry(original, entry)
+        }
+
+    fun deleteEntry(entry: LedgerEntry, onSuccess: () -> Unit) =
+        update("Transação excluída", onSuccess) {
+            repository.deleteEntry(entry)
+        }
 
     fun update(
         message: String? = null,
